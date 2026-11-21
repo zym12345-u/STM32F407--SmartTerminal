@@ -449,11 +449,11 @@ void GUI_CreateWifiEntry(lv_obj_t *scr)
   lv_obj_remove_style_all(btn);
   lv_obj_add_style(btn, &Gui_Styles()->btnWifi, 0);
   lv_obj_set_style_bg_opa(btn, LV_OPA_60, LV_STATE_PRESSED);
-  lv_obj_set_size(btn, 150, 60);
+  lv_obj_set_size(btn, 150, 28);
   lv_obj_set_pos(btn, 8, 138);
   lv_obj_add_event_cb(btn, WifiEntryEventCb, LV_EVENT_CLICKED, NULL);
 
   lv_obj_t *lbl = lv_label_create(btn);
-  lv_label_set_text(lbl, LV_SYMBOL_WIFI "\nWiFi Setup");
+  lv_label_set_text(lbl, LV_SYMBOL_WIFI "  WiFi");
   lv_obj_center(lbl);
 }

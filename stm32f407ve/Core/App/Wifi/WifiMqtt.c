@@ -10,6 +10,8 @@
 #include "ClockData.h"
 #include "SensorData.h"
 #include "LEDType.h"
+#include "BmsData.h"
+#include "BmsSim.h"
 #include "bsp_SDCard.h"
 #include "WifiNet.h"
 #include "WifiTaskInternal.h"
@@ -414,17 +416,20 @@ static void Wifi_PostLed(LEDColor color, LEDState state)
   */
 void Wifi_PublishTelemetry(const ClockData_t *now)
 {
-    char json[192];
-    char fw[12];
-    int  t10;
-    int  h10;
-    int  lux;
-    int  n;
+    char      json[320];
+    char      fw[12];
+    int       t10;
+    int       h10;
+    int       lux;
+    int       n;
+    BmsData_t bms;
 
     if (now == NULL)
     {
         return;
     }
+
+    Bms_GetSnapshot(&bms);
 
     t10 = Wifi_ToTenths(g_sensorData.temperature);
     h10 = Wifi_ToTenths(g_sensorData.humidity);
@@ -436,7 +441,9 @@ void Wifi_PublishTelemetry(const ClockData_t *now)
     n = snprintf(json, sizeof(json),
                  "{\"temp\":%d.%d,\"humi\":%d.%d,\"lux\":%d,\"ok\":%u,"
                  "\"ts\":\"%04u-%02u-%02u %02u:%02u:%02u\",\"fw\":\"%s\","
-                 "\"sd\":%u,\"sdkb\":%lu}",
+                 "\"sd\":%u,\"sdkb\":%lu,"
+                 "\"bms\":{\"v\":%u,\"i\":%ld,\"soc\":%u,\"t1\":%d,\"t2\":%d,"
+                 "\"st\":%u,\"pf\":%u,\"dv\":%u}}",
                  t10 / 10, ((t10 < 0) ? -t10 : t10) % 10,
                  h10 / 10, ((h10 < 0) ? -h10 : h10) % 10,
                  lux,
@@ -445,7 +452,15 @@ void Wifi_PublishTelemetry(const ClockData_t *now)
                  (unsigned)now->hour, (unsigned)now->min, (unsigned)now->sec,
                  fw,
                  (unsigned)SDCard_IsReady(),
-                 (unsigned long)SDCard_GetCapacityKB());
+                 (unsigned long)SDCard_GetCapacityKB(),
+                 (unsigned)bms.packMv,
+                 (long)bms.currentMa,
+                 (unsigned)bms.soc,
+                 (int)bms.tempC10[0],
+                 (int)bms.tempC10[1],
+                 (unsigned)bms.state,
+                 (unsigned)bms.protectFlags,
+                 (unsigned)bms.deltaMv);
 
     if (n > 0)
     {

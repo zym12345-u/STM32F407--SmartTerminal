@@ -254,6 +254,7 @@ void GUI_CreateMainScreen(void)
 
   GUI_CreateButtons(scr);
   GUI_CreateWifiEntry(scr);
+  GUI_CreateBmsEntry(scr);
   GUI_CreateUpdateEntry(scr);
 }
 

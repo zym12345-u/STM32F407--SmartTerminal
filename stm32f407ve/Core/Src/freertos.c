@@ -60,6 +60,7 @@ extern void SDCardTask_Create(void);    /*TF 卡延后初始化*/
 #include "bsp_W25Q128.h"               /*外部 Flash 自检*/
 #include "bsp_lfs_port.h"              /*LittleFS 挂载*/
 #include "bsp_font_gbk.h"              /*外挂 GBK 字库自检*/
+#include "BmsSim.h"                    /*虚拟 AFE：无 BMS 硬件时产生电池数据*/
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -201,6 +202,7 @@ void MX_FREERTOS_Init(void) {
   CanTask_Create();       /*CAN1 报文收发*/
   MonitorTask_Create();   /*心跳检测 + IWDG 喂狗*/
   SDCardTask_Create();    /*TF 卡延后初始化，低优先级，不挡 GUI*/
+  BmsSim_Init();          /*虚拟 AFE：200ms 更新 BMS 数据，不额外占任务栈*/
   /* 每 5s 打印任务栈水位和 CPU 占比（STATS_TASK_ENABLE=1 时才建） */
 #if STATS_TASK_ENABLE
   {

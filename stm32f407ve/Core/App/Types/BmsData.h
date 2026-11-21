@@ -1,0 +1,53 @@
+/* BmsData.h
+ * BMS 数据模型：BMS 任务/仿真源写，GUI/Modbus/MQTT 读。
+ * 当前阶段数据来自 BmsSim（虚拟 AFE），后续接真实 BQ76920 时只换数据源。
+ */
+#ifndef __BMS_DATA_H
+#define __BMS_DATA_H
+
+#include <stdint.h>
+
+#define BMS_CELL_MAX        4U      /* 当前仿真 4 串，后续可扩到 16 */
+#define BMS_TEMP_MAX        2U
+
+/* BMS 状态，GUI/Modbus 上报用 */
+typedef enum
+{
+    BMS_ST_IDLE = 0,        /* 静置，电流接近 0 */
+    BMS_ST_CHARGE,          /* 充电，电流为负 */
+    BMS_ST_DISCHARGE,       /* 放电，电流为正 */
+    BMS_ST_PROTECT          /* 保护中，MOS 已关断 */
+} BmsState_t;
+
+/* 保护标志位，按位组合 */
+#define BMS_PF_OV           0x0001U     /* 单体过压 */
+#define BMS_PF_UV           0x0002U     /* 单体欠压 */
+#define BMS_PF_OC           0x0004U     /* 充放电过流 */
+#define BMS_PF_OT           0x0008U     /* 过温 */
+#define BMS_PF_UT           0x0010U     /* 低温 */
+#define BMS_PF_IMBALANCE    0x0020U     /* 压差过大（告警，不关断） */
+
+/* BMS 快照：单写多读，读取方用 Bms_GetSnapshot() 取副本 */
+typedef struct
+{
+    uint8_t  cellCount;                 /* 有效单体数 1~BMS_CELL_MAX */
+    uint16_t cellMv[BMS_CELL_MAX];      /* 单体电压 mV */
+    uint16_t packMv;                    /* 总压 mV */
+    uint16_t maxCellMv;                 /* 最高单体 mV */
+    uint16_t minCellMv;                 /* 最低单体 mV */
+    uint16_t deltaMv;                   /* 压差 mV */
+    int32_t  currentMa;                 /* 电流 mA，正=放电，负=充电 */
+    int16_t  tempC10[BMS_TEMP_MAX];     /* 温度 ×10 ℃ */
+    uint8_t  soc;                       /* SOC 0~100 % */
+    uint8_t  soh;                       /* SOH 0~100 %，当前固定 100 */
+    uint8_t  state;                     /* BmsState_t */
+    uint16_t protectFlags;              /* BMS_PF_* 位组合 */
+    uint8_t  balanceMask;               /* 正在均衡的单体位，bit0=第 1 节 */
+    uint8_t  mosChg;                    /* 充电 MOS：1=开 0=关 */
+    uint8_t  mosDsg;                    /* 放电 MOS：1=开 0=关 */
+} BmsData_t;
+
+/* BMS 快照实体，BmsSim 写 */
+extern volatile BmsData_t g_bmsData;
+
+#endif /* __BMS_DATA_H */

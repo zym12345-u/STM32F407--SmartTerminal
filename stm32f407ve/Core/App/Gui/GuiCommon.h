@@ -50,8 +50,10 @@ void GUI_GetFwVersion(uint8_t *major, uint8_t *minor, uint8_t *fromMeta);
 void GUI_CreateMainScreen(void);
 void GUI_CreateWifiScreen(void);
 void GUI_CreateOtaScreen(void);
+void GUI_CreateBmsScreen(void);
 void GUI_CreateWifiEntry(lv_obj_t *scr);
 void GUI_CreateUpdateEntry(lv_obj_t *scr);
+void GUI_CreateBmsEntry(lv_obj_t *scr);
 
 void GUI_RefreshMainOtaEntry(void);
 

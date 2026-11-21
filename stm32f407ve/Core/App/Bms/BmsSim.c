@@ -1,0 +1,295 @@
+/* BmsSim.c
+ * 虚拟 AFE 与保护状态机：默认 4 串 3.70V、25℃、0A、SOC 80%。
+ * 每 200ms 重算总压/压差/保护标志，并通过 g_bmsData 发布。
+ * 只做学习与联调用的仿真，不替代真实 BQ76920 的模拟特性。
+ */
+#include "cmsis_os2.h"
+#include "FreeRTOS.h"
+#include "task.h"
+
+#include "BmsData.h"
+#include "BmsSim.h"
+#include "usart.h"
+#include <string.h>
+
+#define BMS_SIM_PERIOD_MS       200U
+#define BMS_CELL_DEFAULT_MV     3700U
+#define BMS_CELL_MIN_MV         2500U
+#define BMS_CELL_MAX_MV         4500U
+#define BMS_OV_MV               4250U       /* 过压阈值 */
+#define BMS_UV_MV               3000U       /* 欠压阈值 */
+#define BMS_OC_DISCHARGE_MA     10000       /* 放电过流 10A */
+#define BMS_OC_CHARGE_MA        8000        /* 充电过流 8A */
+#define BMS_OT_C10              550         /* 过温 55.0℃ */
+#define BMS_UT_C10              (-100)      /* 低温 -10.0℃ */
+#define BMS_IMBALANCE_MV        300U        /* 压差告警 300mV */
+#define BMS_BALANCE_START_MV    30U         /* 压差超过 30mV 开始均衡 */
+#define BMS_BALANCE_DIFF_MV     20U         /* 高于最低节 20mV 的参与均衡 */
+#define BMS_CAPACITY_MAH        5000.0f
+
+volatile BmsData_t g_bmsData;
+
+static uint16_t s_cellMv[BMS_CELL_MAX];
+static uint8_t  s_cellCount = BMS_CELL_MAX;
+static int32_t  s_currentMa;
+static int16_t  s_tempC10[BMS_TEMP_MAX];
+static float    s_socF = 80.0f;
+static uint8_t  s_mosChgReq = 1U;
+static uint8_t  s_mosDsgReq = 1U;
+static uint16_t s_lastFlags;
+static osTimerId_t s_timer;
+
+/**
+  * 功    能：按当前输入重算总压、压差、保护标志、SOC、MOS 与均衡状态
+  * 参    数：无
+  * 返 回 值：无
+  * 补    充：只在定时器任务里调用，写 g_bmsData 时关中断保护
+  */
+static void BmsSim_Recalc(void)
+{
+    uint8_t  i;
+    uint16_t sum = 0U;
+    uint16_t maxMv = 0U;
+    uint16_t minMv = 0xFFFFU;
+    uint16_t flags = 0U;
+    uint8_t  balance = 0U;
+    uint8_t  chg;
+    uint8_t  dsg;
+
+    for (i = 0U; i < s_cellCount; i++)
+    {
+        uint16_t mv = s_cellMv[i];
+
+        sum = (uint16_t)(sum + mv);
+        if (mv > maxMv) maxMv = mv;
+        if (mv < minMv) minMv = mv;
+
+        if (mv > BMS_OV_MV) flags |= BMS_PF_OV;
+        if (mv < BMS_UV_MV) flags |= BMS_PF_UV;
+    }
+
+    if (s_currentMa > BMS_OC_DISCHARGE_MA)
+    {
+        flags |= BMS_PF_OC;
+    }
+    if (s_currentMa < -BMS_OC_CHARGE_MA)
+    {
+        flags |= BMS_PF_OC;
+    }
+
+    for (i = 0U; i < BMS_TEMP_MAX; i++)
+    {
+        if (s_tempC10[i] > BMS_OT_C10) flags |= BMS_PF_OT;
+        if (s_tempC10[i] < BMS_UT_C10) flags |= BMS_PF_UT;
+    }
+
+    if ((uint16_t)(maxMv - minMv) > BMS_IMBALANCE_MV)
+    {
+        flags |= BMS_PF_IMBALANCE;
+    }
+
+    /* 均衡：压差够大且不在大电流放电时，对高于最低节的单体开启 */
+    if (((uint16_t)(maxMv - minMv) > BMS_BALANCE_START_MV) && (s_currentMa < 500))
+    {
+        for (i = 0U; i < s_cellCount; i++)
+        {
+            if (s_cellMv[i] > (uint16_t)(minMv + BMS_BALANCE_DIFF_MV))
+            {
+                balance |= (uint8_t)(1U << i);
+            }
+        }
+    }
+
+    /* 保护动作：过压只关充电，欠压只开放电，过流/过温两边都关 */
+    chg = s_mosChgReq;
+    dsg = s_mosDsgReq;
+    if ((flags & (BMS_PF_OV | BMS_PF_OC | BMS_PF_OT | BMS_PF_UT)) != 0U) chg = 0U;
+    if ((flags & (BMS_PF_UV | BMS_PF_OC | BMS_PF_OT | BMS_PF_UT)) != 0U) dsg = 0U;
+
+    /* SOC 安时积分：放电减少、充电增加，容量按 5Ah 估算 */
+    s_socF -= ((float)s_currentMa * ((float)BMS_SIM_PERIOD_MS / 1000.0f)
+               / 3600.0f / BMS_CAPACITY_MAH) * 100.0f;
+    if (s_socF > 100.0f) s_socF = 100.0f;
+    if (s_socF < 0.0f)   s_socF = 0.0f;
+
+    taskENTER_CRITICAL();
+    g_bmsData.cellCount   = s_cellCount;
+    for (i = 0U; i < s_cellCount; i++)
+    {
+        g_bmsData.cellMv[i] = s_cellMv[i];
+    }
+    g_bmsData.packMv      = sum;
+    g_bmsData.maxCellMv   = maxMv;
+    g_bmsData.minCellMv   = minMv;
+    g_bmsData.deltaMv     = (uint16_t)(maxMv - minMv);
+    g_bmsData.currentMa   = s_currentMa;
+    for (i = 0U; i < BMS_TEMP_MAX; i++)
+    {
+        g_bmsData.tempC10[i] = s_tempC10[i];
+    }
+    g_bmsData.soc         = (uint8_t)(s_socF + 0.5f);
+    g_bmsData.soh         = 100U;
+    g_bmsData.protectFlags = flags;
+    g_bmsData.balanceMask  = balance;
+    g_bmsData.mosChg      = chg;
+    g_bmsData.mosDsg      = dsg;
+
+    if (flags != 0U)
+    {
+        g_bmsData.state = (uint8_t)BMS_ST_PROTECT;
+    }
+    else if (s_currentMa > 50)
+    {
+        g_bmsData.state = (uint8_t)BMS_ST_DISCHARGE;
+    }
+    else if (s_currentMa < -50)
+    {
+        g_bmsData.state = (uint8_t)BMS_ST_CHARGE;
+    }
+    else
+    {
+        g_bmsData.state = (uint8_t)BMS_ST_IDLE;
+    }
+    taskEXIT_CRITICAL();
+
+    /* 只在新故障出现时打印，避免 200ms 刷屏 */
+    if ((flags & (uint16_t)~s_lastFlags) != 0U)
+    {
+        UART_Printf("[BMS] protect flags=0x%04X chg=%u dsg=%u\r\n",
+                    (unsigned)flags, (unsigned)chg, (unsigned)dsg);
+    }
+    s_lastFlags = flags;
+}
+
+/**
+  * 功    能：仿真定时器回调，200ms 重算一次
+  * 参    数：argument  未使用
+  * 返 回 值：无
+  */
+static void BmsSim_TimerCb(void *argument)
+{
+    (void)argument;
+    BmsSim_Recalc();
+}
+
+/**
+  * 功    能：初始化默认数据并启动 200ms 仿真定时器
+  * 参    数：无
+  * 返 回 值：无
+  */
+void BmsSim_Init(void)
+{
+    uint8_t i;
+
+    memset((void *)&g_bmsData, 0, sizeof(g_bmsData));
+
+    for (i = 0U; i < BMS_CELL_MAX; i++)
+    {
+        s_cellMv[i] = BMS_CELL_DEFAULT_MV;
+    }
+    s_cellCount = BMS_CELL_MAX;
+    s_currentMa = 0;
+    s_tempC10[0] = 250;
+    s_tempC10[1] = 248;
+    s_socF = 80.0f;
+    s_mosChgReq = 1U;
+    s_mosDsgReq = 1U;
+    s_lastFlags = 0U;
+
+    BmsSim_Recalc();
+
+    s_timer = osTimerNew(BmsSim_TimerCb, osTimerPeriodic, NULL, NULL);
+    if (s_timer != NULL)
+    {
+        (void)osTimerStart(s_timer, BMS_SIM_PERIOD_MS);
+    }
+}
+
+/**
+  * 功    能：取一份 BMS 快照，临界区保证多字段一致性
+  * 参    数：out  输出快照，不可为 NULL
+  * 返 回 值：无
+  */
+void Bms_GetSnapshot(BmsData_t *out)
+{
+    if (out == NULL)
+    {
+        return;
+    }
+    taskENTER_CRITICAL();
+    *out = *(BmsData_t *)&g_bmsData;
+    taskEXIT_CRITICAL();
+}
+
+/**
+  * 功    能：注入单体电压，编号从 1 开始
+  * 参    数：idx1  单体编号 1~BMS_CELL_MAX；mv  电压 2500~4500
+  * 返 回 值：1=成功，0=参数非法
+  */
+uint8_t BmsSim_SetCellMv(uint8_t idx1, uint16_t mv)
+{
+    if ((idx1 < 1U) || (idx1 > s_cellCount))
+    {
+        return 0U;
+    }
+    if ((mv < BMS_CELL_MIN_MV) || (mv > BMS_CELL_MAX_MV))
+    {
+        return 0U;
+    }
+    s_cellMv[idx1 - 1U] = mv;
+    return 1U;
+}
+
+/**
+  * 功    能：注入电流，正=放电，负=充电
+  * 参    数：ma  电流 mA，范围 ±20000
+  * 返 回 值：无
+  */
+void BmsSim_SetCurrentMa(int32_t ma)
+{
+    if (ma > 20000)  ma = 20000;
+    if (ma < -20000) ma = -20000;
+    s_currentMa = ma;
+}
+
+/**
+  * 功    能：注入温度，编号从 1 开始
+  * 参    数：idx1  温度通道 1~BMS_TEMP_MAX；c10  温度 ×10℃，-400~1000
+  * 返 回 值：1=成功，0=参数非法
+  */
+uint8_t BmsSim_SetTempC10(uint8_t idx1, int16_t c10)
+{
+    if ((idx1 < 1U) || (idx1 > BMS_TEMP_MAX))
+    {
+        return 0U;
+    }
+    if ((c10 < -400) || (c10 > 1000))
+    {
+        return 0U;
+    }
+    s_tempC10[idx1 - 1U] = c10;
+    return 1U;
+}
+
+/**
+  * 功    能：清除保护标志，恢复 MOS 请求为全开
+  * 参    数：无
+  * 返 回 值：无
+  */
+void BmsSim_ClearFaults(void)
+{
+    s_mosChgReq = 1U;
+    s_mosDsgReq = 1U;
+    s_lastFlags = 0U;
+}
+
+/**
+  * 功    能：手动设置 MOS 请求状态，保护触发时仍会被覆盖
+  * 参    数：chg  1=请求开充电 MOS；dsg  1=请求开放电 MOS
+  * 返 回 值：无
+  */
+void BmsSim_SetMos(uint8_t chg, uint8_t dsg)
+{
+    s_mosChgReq = (chg != 0U) ? 1U : 0U;
+    s_mosDsgReq = (dsg != 0U) ? 1U : 0U;
+}

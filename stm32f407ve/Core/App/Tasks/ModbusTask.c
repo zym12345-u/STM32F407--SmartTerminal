@@ -40,6 +40,19 @@
  * 0x0003~0x000F         保留  读 0xFFFF，写回非法地址异常
  * 0x0010       绿灯状态  RW    1=亮 0=灭
  * 0x0011       蓝灯状态  RW    同上
+ * 0x0020       电池总压  RO    mV
+ * 0x0021       电池电流  RO    0.1A，有符号（正=放电）
+ * 0x0022       SOC       RO    0~100 %
+ * 0x0023       最高单体  RO    mV
+ * 0x0024       最低单体  RO    mV
+ * 0x0025       温度1     RO    ×10℃
+ * 0x0026       温度2     RO    ×10℃
+ * 0x0027       BMS 状态  RO    0=静置 1=充电 2=放电 3=保护
+ * 0x0028       保护标志  RO    BMS_PF_* 位组合
+ * 0x0029       均衡掩码  RO    bit0=第1节
+ * 0x002A       MOS 状态  RO    bit0=CHG bit1=DSG，1=开
+ * 0x002B       单体数量  RO    1~4
+ * 0x002C~0x002F 单体电压 RO    mV
  */
 /*按空闲整缓冲一次取完，需主站遵守帧间隔 >= 3.5T；01/05 线圈与 04 输入寄存器未实现，LED 用保持寄存器*/
 #include <stdint.h>
@@ -55,6 +68,8 @@
 #include "bsp_IWDG.h"
 #include "SensorData.h"
 #include "LEDType.h"
+#include "BmsData.h"
+#include "BmsSim.h"
 
 /*队列由 freertos.c 创建，LEDTask 消费后释放*/
 extern osMessageQueueId_t LEDQueueHandle;
@@ -62,7 +77,7 @@ extern osMessageQueueId_t LEDQueueHandle;
 /*参数定义*/
 #define MB_SLAVE_ADDR           1U      /*本从站地址*/
 #define MB_FRAME_MAX            256U    /*一帧最长 256 字节*/
-#define MB_REG_MAP_END          0x0012U /*有效寄存器区间 [0, 0x0012)*/
+#define MB_REG_MAP_END          0x0030U /*有效寄存器区间 [0, 0x0030)*/
 #define MB_REG_GREEN            0x0010U /*绿灯寄存器地址*/
 #define MB_REG_BLUE             0x0011U /*蓝灯寄存器地址*/
 
@@ -116,11 +131,16 @@ static uint16_t MB_Crc16(const uint8_t *data, uint16_t len)
 /*寄存器读取*/
 /**
   * 功    能：按寄存器地址取值：温湿度光照都是 ×10 定点、无效返回 0xFFFF；
-  * 参    数：reg  寄存器地址，0x0000~0x0011
+  * 参    数：reg  寄存器地址，0x0000~0x002F
   * 返 回 值：温湿度/光照为 ×10 定点，无效 0xFFFF；0x0010/0x0011 返回影子值
   */
 static uint16_t MB_RegRead(uint16_t reg)
 {
+    BmsData_t bms;
+
+    /*BMS 多字段读取用快照，避免逐字段跨 200ms 更新出现半新半旧*/
+    Bms_GetSnapshot(&bms);
+
     switch (reg)
     {
         case 0x0000U:   /*温度 x10，无效 0xFFFF*/
@@ -137,6 +157,39 @@ static uint16_t MB_RegRead(uint16_t reg)
             return s_regGreen;
         case MB_REG_BLUE:
             return s_regBlue;
+        case 0x0020U:   /*电池总压 mV*/
+            return bms.packMv;
+        case 0x0021U:   /*电流 0.1A，有符号*/
+            return (uint16_t)(int16_t)(bms.currentMa / 100);
+        case 0x0022U:   /*SOC %*/
+            return (uint16_t)bms.soc;
+        case 0x0023U:   /*最高单体 mV*/
+            return bms.maxCellMv;
+        case 0x0024U:   /*最低单体 mV*/
+            return bms.minCellMv;
+        case 0x0025U:   /*温度1 ×10℃*/
+            return (uint16_t)(int16_t)bms.tempC10[0];
+        case 0x0026U:   /*温度2 ×10℃*/
+            return (uint16_t)(int16_t)bms.tempC10[1];
+        case 0x0027U:   /*BMS 状态*/
+            return (uint16_t)bms.state;
+        case 0x0028U:   /*保护标志*/
+            return bms.protectFlags;
+        case 0x0029U:   /*均衡掩码*/
+            return (uint16_t)bms.balanceMask;
+        case 0x002AU:   /*MOS 状态 bit0=CHG bit1=DSG*/
+            return (uint16_t)(((bms.mosChg != 0U) ? 0x0001U : 0U) |
+                              ((bms.mosDsg != 0U) ? 0x0002U : 0U));
+        case 0x002BU:   /*单体数量*/
+            return (uint16_t)bms.cellCount;
+        case 0x002CU:   /*单体1 mV*/
+            return (bms.cellCount >= 1U) ? bms.cellMv[0] : 0xFFFFU;
+        case 0x002DU:   /*单体2 mV*/
+            return (bms.cellCount >= 2U) ? bms.cellMv[1] : 0xFFFFU;
+        case 0x002EU:   /*单体3 mV*/
+            return (bms.cellCount >= 3U) ? bms.cellMv[2] : 0xFFFFU;
+        case 0x002FU:   /*单体4 mV*/
+            return (bms.cellCount >= 4U) ? bms.cellMv[3] : 0xFFFFU;
         default:        /*保留区间，读 0xFFFF*/
             return 0xFFFFU;
     }

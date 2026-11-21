@@ -24,6 +24,8 @@
 #include "LEDType.h"
 #include "PowerMgr.h"
 #include "WifiNet.h"
+#include "BmsData.h"
+#include "BmsSim.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -49,6 +51,84 @@ static char    s_line[CMD_LINE_BUF_SIZE];
 static uint8_t s_lineLen = 0U;
 
 /**
+  * 功    能：处理 bms 调试命令，用于没有真实 AFE 时注入电压/电流/温度并观察保护
+  * 参    数：arg  子命令：status / cell <1-4> <mv> / cur <ma> / temp <1-2> <c10> / clear / mos <chg> <dsg>
+  * 返 回 值：无
+  * 补    充：只操作 BmsSim，不碰真实硬件；接真 AFE 后这些命令可以保留为测试入口
+  */
+static void Command_HandleBms(const char *arg)
+{
+  int a;
+  int b;
+  BmsData_t d;
+
+  if (strcmp(arg, "status") == 0)
+  {
+    Bms_GetSnapshot(&d);
+    UART_Printf("[BMS] pack=%umV cur=%ldmA soc=%u%% state=%u pf=0x%04X\r\n",
+                (unsigned)d.packMv, (long)d.currentMa, (unsigned)d.soc,
+                (unsigned)d.state, (unsigned)d.protectFlags);
+    UART_Printf("[BMS] cell: %u %u %u %u mV, max=%u min=%u dV=%u\r\n",
+                (unsigned)d.cellMv[0], (unsigned)d.cellMv[1],
+                (unsigned)d.cellMv[2], (unsigned)d.cellMv[3],
+                (unsigned)d.maxCellMv, (unsigned)d.minCellMv, (unsigned)d.deltaMv);
+    UART_Printf("[BMS] temp=%d,%d Cx10 chg=%u dsg=%u bal=0x%02X\r\n",
+                (int)d.tempC10[0], (int)d.tempC10[1],
+                (unsigned)d.mosChg, (unsigned)d.mosDsg, (unsigned)d.balanceMask);
+    return;
+  }
+
+  if (sscanf(arg, "cell %d %d", &a, &b) == 2)
+  {
+    if (BmsSim_SetCellMv((uint8_t)a, (uint16_t)b) != 0U)
+    {
+      UART_Printf("[BMS] cell %d = %d mV\r\n", a, b);
+    }
+    else
+    {
+      UART_Printf("[CMD] usage: bms cell <1-4> <2500-4500>\r\n");
+    }
+    return;
+  }
+
+  if (sscanf(arg, "cur %d", &a) == 1)
+  {
+    BmsSim_SetCurrentMa(a);
+    UART_Printf("[BMS] current = %d mA\r\n", a);
+    return;
+  }
+
+  if (sscanf(arg, "temp %d %d", &a, &b) == 2)
+  {
+    if (BmsSim_SetTempC10((uint8_t)a, (int16_t)b) != 0U)
+    {
+      UART_Printf("[BMS] temp%d = %d x10C\r\n", a, b);
+    }
+    else
+    {
+      UART_Printf("[CMD] usage: bms temp <1-2> <-400-1000>\r\n");
+    }
+    return;
+  }
+
+  if (strcmp(arg, "clear") == 0)
+  {
+    BmsSim_ClearFaults();
+    UART_Printf("[BMS] faults cleared\r\n");
+    return;
+  }
+
+  if (sscanf(arg, "mos %d %d", &a, &b) == 2)
+  {
+    BmsSim_SetMos((uint8_t)a, (uint8_t)b);
+    UART_Printf("[BMS] mos request chg=%d dsg=%d\r\n", a, b);
+    return;
+  }
+
+  UART_Printf("[CMD] usage: bms status|cell <1-4> <mv>|cur <ma>|temp <1-2> <c10>|clear|mos <chg> <dsg>\r\n");
+}
+
+/**
   * 功    能：解析一行文本命令；支持 otacfg / mqttcfg 与调试用 at <原始指令>
   * 参    数：line  以 '\0' 结尾的一行
   * 返 回 值：无
@@ -62,6 +142,14 @@ static void Command_HandleLine(const char *line)
   int n;
   OtaServerCfg_t cfg;
   MqttBrokerCfg_t mqttCfg;
+
+  /*BMS 仿真调试：没有 AFE 硬件时用串口注入电压/电流/温度*/
+  if ((strncmp(line, "bms", 3U) == 0) && ((line[3] == '\0') || (line[3] == ' ')))
+  {
+    Command_HandleBms((line[3] == ' ') ? (line + 4) : "");
+    PowerMgr_Feed();
+    return;
+  }
 
   if ((strncmp(line, "otacfg", 6U) == 0) && (line[6] == ' '))
   {
