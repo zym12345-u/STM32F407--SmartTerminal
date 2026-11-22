@@ -1,6 +1,6 @@
 /**
- * 显示CPU使用率、FPS值，约282行：LV_USE_PERF_MONITOR          1    // 默认 0
- * 显示内存使用率,       约289行：LV_USE_MEM_MONITOR           1    // 默认 0
+ * 显示CPU使用率、FPS值，约282行：LV_USE_PERF_MONITOR          0    // 默认 0, 调试性能时改 1
+ * 显示内存使用率,       约289行：LV_USE_MEM_MONITOR           0    // 默认 0, 调试时改 1
  *
  * 修改显示刷新周期,     约 81行：LV_DISP_DEF_REFR_PERIOD     30    // 默认 30 ms
  * 修改触摸检测周期，    约 84行：LV_INDEV_DEF_READ_PERIOD    30    // 默认 30 ms
@@ -279,14 +279,14 @@ e.g. "hal_data.h"*/
  *------------------------*/
 
 /*1: Show CPU usage and FPS count*/
-#define LV_USE_PERF_MONITOR 1     // 显示CPU使用率、FPS值
+#define LV_USE_PERF_MONITOR 0     // 显示CPU使用率、FPS值; 默认关闭, 调试性能时改 1
 #if LV_USE_PERF_MONITOR
 #define LV_USE_PERF_MONITOR_POS LV_ALIGN_BOTTOM_RIGHT
 #endif
 
 /*1: Show the used memory and the memory fragmentation
  * Requires LV_MEM_CUSTOM = 0*/
-#define LV_USE_MEM_MONITOR 1      // 显示内存使用率; 使用LVGL自带的内存管理时才有效
+#define LV_USE_MEM_MONITOR 0      // 显示内存使用率; 默认关闭, 调试时改 1 (需 LV_MEM_CUSTOM=0 才有效)
 #if LV_USE_MEM_MONITOR
 #define LV_USE_MEM_MONITOR_POS LV_ALIGN_BOTTOM_LEFT
 #endif
