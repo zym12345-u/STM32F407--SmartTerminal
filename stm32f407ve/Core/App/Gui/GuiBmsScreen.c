@@ -31,6 +31,7 @@ static lv_obj_t *BmsCard(lv_obj_t *parent, int16_t x, int16_t y, int16_t w, int1
     lv_obj_t *card = lv_obj_create(parent);
     lv_obj_remove_style_all(card);
     lv_obj_add_style(card, &Gui_Styles()->card, 0);
+    lv_obj_set_style_pad_all(card, 0, 0);   /* card 样式默认 pad_all=8 会把内容区压小，导致底部文字/进度条被裁；这里坐标已按 pad=0 留好边距 */
     lv_obj_set_size(card, w, h);
     lv_obj_set_pos(card, x, y);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
