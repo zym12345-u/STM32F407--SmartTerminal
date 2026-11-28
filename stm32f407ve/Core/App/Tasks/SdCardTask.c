@@ -10,13 +10,14 @@
 
 #include "bsp_SDCard.h"
 #include "bsp_LogFile.h"
+#include "bsp_History.h"
 #include "sdio.h"
 #include "usart.h"
 #include "ff.h"
 #include <string.h>
 
 #define SDCARD_INIT_DELAY_MS   3000U   /*先让 GUI/WiFi 稳定，再动 SDIO*/
-#define SDCARD_TASK_STACK      2048U   /*字节；多了 FatFS f_write/f_sync 调用链，1KB 偏紧*/
+#define SDCARD_TASK_STACK      1280U   /*字节；[2026-11-27 实测] 2048→1280，最低水位 350 字(1400B 空闲)，留 600B 余量给 FatFS 调用链*/
 
 /**
   * 功    能：挂载失败时读扇区 0 做诊断：区分"读卡失败"与"卡里没有 FAT 文件系统"
@@ -152,6 +153,9 @@ static void StartSdCardTask(void *argument)
         {
             UART_Printf("[LOG] open log file failed\r\n");
         }
+
+        /*历史数据 CSV：10s 一行，与日志共用本任务，互不抢占*/
+        (void)History_Init();
     }
     else
     {
@@ -166,6 +170,8 @@ static void StartSdCardTask(void *argument)
     {
         /*低优先级消费日志队列：写卡慢也只影响本任务，不挡 GUI/WiFi*/
         LogFile_TaskRun();
+        /*历史数据：到 10s 才真正写卡，其余轮次几乎零开销*/
+        History_TaskRun();
         (void)osDelay(20U);
     }
 }
