@@ -78,7 +78,7 @@ extern void SDCardTask_Create(void);    /*TF 卡延后初始化*/
 /* 内存体检开关：1=上电第 20s、第 120s 各打印一轮快照，打完任务自杀；0=关闭。
    用途是给「任务栈 / LVGL 池 / FreeRTOS 堆」定档找实测依据，只做一次性诊断。
    定档完成后必须改回 0——它不是常驻功能，开着会白占 1KB 栈和一次 vTaskList 的开销 */
-#define MEM_AUDIT_ENABLE    1
+#define MEM_AUDIT_ENABLE    0
 
 /* USER CODE END PD */
 
@@ -439,11 +439,14 @@ static void StartMemAuditTask(void *argument)
       lv_mem_monitor(&mon);
       taskEXIT_CRITICAL();
 
-      UART_Printf("[MEM] lvgl: total=%u free=%u used_pct=%u%% max_used=%u frag=%u%%\r\n",
+      /* max_used 这一栏不可信：LVGL 8.3 的 cur_used 在部分分配路径漏记，
+       * 2026-11-28 实测两轮占用从 28KB 涨到 39KB，max_used 始终停在 15127。
+       * 换成 free_biggest_size——占用 87% 时它才是"下一个大分配会不会失败"的判据 */
+      UART_Printf("[MEM] lvgl: total=%u free=%u used_pct=%u%% big_free=%u frag=%u%%\r\n",
                   (unsigned)mon.total_size,
                   (unsigned)mon.free_size,
                   (unsigned)mon.used_pct,
-                  (unsigned)mon.max_used,
+                  (unsigned)mon.free_biggest_size,
                   (unsigned)mon.frag_pct);
     }
   }
