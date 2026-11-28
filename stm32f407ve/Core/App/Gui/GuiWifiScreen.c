@@ -21,6 +21,12 @@ static lv_obj_t *s_kb;
 static char      s_selSsid[WIFI_SSID_LEN + 1U];
 static uint8_t   s_wifiBusy;
 
+/*[2026-11-28 实测] 每个热点行约 8 个对象（按钮+SSID+点+4 格信号条+状态字），
+ * 真机上一轮扫描把 LVGL 池占用从 28KB 推到 39KB（45056 池只剩 5.8KB，87%）。
+ * 列表行数封顶 8 行：既够挑网，又能省下约 2.4KB 池（2 行 x 8 对象）。
+ * 扫描结果多于 8 个时只画前 8 个，多余的不再建对象（宁缺不崩）。 */
+#define WIFI_LIST_MAX_ROWS   8U
+
 /*WiFi 屏幕配网界面*/
 
 /*配网界面状态机，由当前页 + s_wifiBusy + evtQ 事件驱动
@@ -66,7 +72,7 @@ static void WifiList_Refresh(void)
         return;
     }
 
-    for (i = 0U; i < g_wifiScan.count; i++)
+    for (i = 0U; (i < g_wifiScan.count) && (i < WIFI_LIST_MAX_ROWS); i++)
     {
         const WifiAp_t *ap = &g_wifiScan.aps[i];
         char    connSsid[WIFI_SSID_LEN + 1U];       /*[2026-11-28] 栈缓冲收拷贝，不再持有跨任务裸指针*/
