@@ -141,7 +141,7 @@ void GUI_CreateOtaScreen(void)
   lbl = lv_label_create(g_guiOtaUi.scr);
   lv_label_set_text(lbl, "WiFi OTA");
   lv_obj_set_style_text_color(lbl, COLOR_TEXT, 0);
-  lv_obj_set_style_text_font(lbl, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_font(lbl, BSP_Font_Ui12(), 0);
   lv_obj_set_pos(lbl, 8, 6);
 
   g_guiOtaUi.lblWifi = lv_label_create(g_guiOtaUi.scr);
@@ -184,7 +184,7 @@ void GUI_CreateOtaScreen(void)
   lv_obj_set_pos(g_guiOtaUi.bar, 8, 130);
   lv_bar_set_range(g_guiOtaUi.bar, 0, 100);
   lv_obj_set_style_bg_opa(g_guiOtaUi.bar, LV_OPA_COVER, 0);
-  lv_obj_set_style_bg_color(g_guiOtaUi.bar, lv_color_hex(0x334155), 0);
+  lv_obj_set_style_bg_color(g_guiOtaUi.bar, COLOR_AL_TRACK, 0);
   lv_obj_set_style_border_width(g_guiOtaUi.bar, 0, 0);
   lv_obj_set_style_radius(g_guiOtaUi.bar, 7, 0);
   lv_obj_set_style_bg_opa(g_guiOtaUi.bar, LV_OPA_COVER, LV_PART_INDICATOR);
@@ -211,7 +211,7 @@ void GUI_CreateOtaScreen(void)
   btn = lv_btn_create(g_guiOtaUi.scr);
   lv_obj_remove_style_all(btn);
   lv_obj_add_style(btn, &Gui_Styles()->btnBlue, 0);
-  lv_obj_set_style_bg_opa(btn, LV_OPA_60, LV_STATE_PRESSED);
+  lv_obj_add_style(btn, &Gui_Styles()->pressed, LV_STATE_PRESSED);
   lv_obj_set_size(btn, 64, 22);
   lv_obj_set_pos(btn, 248, 4);
   lv_obj_add_event_cb(btn, SerialUpdateEventCb, LV_EVENT_CLICKED, NULL);
@@ -222,11 +222,11 @@ void GUI_CreateOtaScreen(void)
   btn = lv_btn_create(g_guiOtaUi.scr);
   lv_obj_remove_style_all(btn);
   lv_obj_add_style(btn, &Gui_Styles()->btnWifi, 0);
-  lv_obj_set_style_bg_opa(btn, LV_OPA_60, LV_STATE_PRESSED);
+  lv_obj_add_style(btn, &Gui_Styles()->pressed, LV_STATE_PRESSED);
   lv_obj_set_size(btn, 100, 32);
   lv_obj_set_pos(btn, 210, 202);
   lv_obj_add_event_cb(btn, OtaBackEventCb, LV_EVENT_CLICKED, NULL);
   lbl = lv_label_create(btn);
-  lv_label_set_text(lbl, LV_SYMBOL_LEFT " Back");
+  lv_label_set_text(lbl, "Back");   /*[11-27] 删 LV_SYMBOL_LEFT：混排基线不齐，样稿为纯文字*/
   lv_obj_center(lbl);
 }

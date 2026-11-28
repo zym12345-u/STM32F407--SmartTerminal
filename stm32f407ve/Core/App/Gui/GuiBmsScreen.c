@@ -167,7 +167,7 @@ void GUI_CreateBmsScreen(void)
     lbl = lv_label_create(s_bmsScr);
     lv_label_set_text(lbl, "Battery");
     lv_obj_set_style_text_color(lbl, COLOR_TEXT, 0);
-    lv_obj_set_style_text_font(lbl, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_font(lbl, BSP_Font_Ui16(), 0);
     lv_obj_set_pos(lbl, 8, 4);
 
     btn = lv_btn_create(s_bmsScr);
@@ -177,7 +177,7 @@ void GUI_CreateBmsScreen(void)
     lv_obj_set_pos(btn, 252, 2);
     lv_obj_add_event_cb(btn, BmsBackCb, LV_EVENT_CLICKED, NULL);
     lbl = lv_label_create(btn);
-    lv_label_set_text(lbl, LV_SYMBOL_LEFT " Back");
+    lv_label_set_text(lbl, "Back");   /*[11-27] 删 LV_SYMBOL_LEFT：混排基线不齐，样稿为纯文字*/
     lv_obj_center(lbl);
 
     /* SOC 卡片 */
@@ -190,7 +190,7 @@ void GUI_CreateBmsScreen(void)
     s_socVal = lv_label_create(card);
     lv_label_set_text(s_socVal, "80%");
     lv_obj_set_style_text_color(s_socVal, COLOR_TEXT, 0);
-    lv_obj_set_style_text_font(s_socVal, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_font(s_socVal, BSP_Font_Mono8x16(), 0);
     lv_obj_set_pos(s_socVal, 8, 18);
 
     s_socBar = lv_bar_create(card);
@@ -208,30 +208,32 @@ void GUI_CreateBmsScreen(void)
     s_packVal = lv_label_create(card);
     lv_label_set_text(s_packVal, "0.00 V");
     lv_obj_set_style_text_color(s_packVal, COLOR_TEXT, 0);
-    lv_obj_set_style_text_font(s_packVal, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_font(s_packVal, BSP_Font_Mono8x16(), 0);
     lv_obj_set_pos(s_packVal, 8, 2);
 
     s_curVal = lv_label_create(card);
     lv_label_set_text(s_curVal, "0.0 A");
-    lv_obj_add_style(s_curVal, &Gui_Styles()->cardSub, 0);
+    lv_obj_set_style_text_color(s_curVal, COLOR_AL_TEXT80, 0);
+    lv_obj_set_style_text_font(s_curVal, BSP_Font_Mono8x16(), 0);
     lv_obj_set_pos(s_curVal, 8, 26);
 
     s_pwrVal = lv_label_create(card);
     lv_label_set_text(s_pwrVal, "0 W");
-    lv_obj_add_style(s_pwrVal, &Gui_Styles()->cardSub, 0);
+    lv_obj_set_style_text_color(s_pwrVal, COLOR_AL_TEXT80, 0);
+    lv_obj_set_style_text_font(s_pwrVal, BSP_Font_Mono8x16(), 0);
     lv_obj_set_pos(s_pwrVal, 8, 46);
 
     /* 状态与告警 */
     s_stateVal = lv_label_create(s_bmsScr);
     lv_label_set_text(s_stateVal, "IDLE  CHG:ON  DSG:ON");
     lv_obj_set_style_text_color(s_stateVal, COLOR_TEXT_MUTED, 0);
-    lv_obj_set_style_text_font(s_stateVal, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_stateVal, BSP_Font_Ui12(), 0);
     lv_obj_set_pos(s_stateVal, 8, 98);
 
     s_alarmVal = lv_label_create(s_bmsScr);
     lv_label_set_text(s_alarmVal, "OK");
     lv_obj_set_style_text_color(s_alarmVal, COLOR_ACCENT_GREEN_D, 0);
-    lv_obj_set_style_text_font(s_alarmVal, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_alarmVal, BSP_Font_Ui12(), 0);
     lv_obj_set_pos(s_alarmVal, 8, 114);
 
     /* 四路单体电压 */
@@ -242,7 +244,7 @@ void GUI_CreateBmsScreen(void)
         s_cellLbl[i] = lv_label_create(s_bmsScr);
         lv_label_set_text(s_cellLbl[i], "C1 0.00V");
         lv_obj_set_style_text_color(s_cellLbl[i], COLOR_TEXT, 0);
-        lv_obj_set_style_text_font(s_cellLbl[i], &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(s_cellLbl[i], BSP_Font_Mono8x16(), 0);
         lv_obj_set_pos(s_cellLbl[i], 8, y);
 
         s_cellBar[i] = lv_bar_create(s_bmsScr);
@@ -274,7 +276,7 @@ static void BmsEntryEventCb(lv_event_t *event)
 }
 
 /**
-  * 功    能：主屏 BMS 入口：点进去打开电池页
+  * 功    能：主屏第二颗药丸 BMS：点进去打开电池页
   * 参    数：scr  主屏对象
   * 返 回 值：无
   */
@@ -284,13 +286,13 @@ void GUI_CreateBmsEntry(lv_obj_t *scr)
     lv_obj_t *lbl;
 
     lv_obj_remove_style_all(btn);
-    lv_obj_add_style(btn, &Gui_Styles()->btnWifi, 0);
-    lv_obj_set_style_bg_opa(btn, LV_OPA_60, LV_STATE_PRESSED);
-    lv_obj_set_size(btn, 150, 28);
-    lv_obj_set_pos(btn, 8, 172);
+    lv_obj_add_style(btn, &Gui_Styles()->pill, 0);
+    lv_obj_add_style(btn, &Gui_Styles()->pressed, LV_STATE_PRESSED);
+    lv_obj_set_size(btn, GUI_PILL_W, GUI_PILL_H);
+    lv_obj_set_pos(btn, GUI_PILL_X(1), GUI_PILL_Y);
     lv_obj_add_event_cb(btn, BmsEntryEventCb, LV_EVENT_CLICKED, NULL);
 
     lbl = lv_label_create(btn);
-    lv_label_set_text(lbl, LV_SYMBOL_BATTERY_3 "  Battery");
+    lv_label_set_text(lbl, "BMS");
     lv_obj_center(lbl);
 }

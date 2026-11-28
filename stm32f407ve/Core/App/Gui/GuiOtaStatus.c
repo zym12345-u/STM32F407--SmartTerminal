@@ -135,7 +135,7 @@ void GuiOta_ShowMsg(const char *txt, uint8_t confirm, const char *okText, uint8_
   btn = lv_btn_create(box);
   lv_obj_remove_style_all(btn);
   lv_obj_add_style(btn, (confirm != 0U) ? &Gui_Styles()->btnGreen : &Gui_Styles()->btnBlue, 0);
-  lv_obj_set_style_bg_opa(btn, LV_OPA_60, LV_STATE_PRESSED);
+  lv_obj_add_style(btn, &Gui_Styles()->pressed, LV_STATE_PRESSED);
   lv_obj_set_size(btn, 118, 30);
   lv_obj_set_pos(btn, (confirm != 0U) ? 0 : 69, (confirm != 0U) ? 104 : 64);
   lv_obj_add_event_cb(btn, (confirm != 0U) ? MsgConfirmEventCb : MsgLaterEventCb,
@@ -150,7 +150,7 @@ void GuiOta_ShowMsg(const char *txt, uint8_t confirm, const char *okText, uint8_
     btn = lv_btn_create(box);
     lv_obj_remove_style_all(btn);
     lv_obj_add_style(btn, &Gui_Styles()->btnBlue, 0);
-    lv_obj_set_style_bg_opa(btn, LV_OPA_60, LV_STATE_PRESSED);
+    lv_obj_add_style(btn, &Gui_Styles()->pressed, LV_STATE_PRESSED);
     lv_obj_set_size(btn, 118, 30);
     lv_obj_set_pos(btn, 138, 104);
     lv_obj_add_event_cb(btn, MsgLaterEventCb, LV_EVENT_CLICKED, NULL);
