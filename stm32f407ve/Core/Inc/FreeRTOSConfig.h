@@ -69,7 +69,9 @@
 #define configTICK_RATE_HZ                       ((TickType_t)1000)
 #define configMAX_PRIORITIES                     ( 56 )
 #define configMINIMAL_STACK_SIZE                 ((uint16_t)128)
-#define configTOTAL_HEAP_SIZE                    ((size_t)32768)  /* V1.2 A1: 20KB→32KB, 为 LittleFS (~1KB/实例) 预留, 扩后静态 RAM ≈107KB/128KB */
+#define configTOTAL_HEAP_SIZE                    ((size_t)24576)  /* [2026-11-27 实测定档] 32KB→24KB：32KB 轮峰值占用 21,248B（min_ever 11,520），
+                                                                     * 裁栈后复测峰值占用 18,440B（min_ever 6,136B），24KB 留约 6.1KB 余量。
+                                                                     * 注意：单改这个值不省空间，必须同时裁栈才能把内存真正还给系统 */
 #define configMAX_TASK_NAME_LEN                  ( 16 )
 #define configUSE_TRACE_FACILITY                 1
 #define configUSE_16_BIT_TICKS                   0

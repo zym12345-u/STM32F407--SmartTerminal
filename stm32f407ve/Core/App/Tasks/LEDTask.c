@@ -15,10 +15,11 @@
 extern osMessageQueueId_t LEDQueueHandle;
 
 /**
-  * 功    能：LED 任务主循环：阻塞等 LEDQueue 的消息，收到就去点灯，点完把消息释放掉
+  * 功    能：LED 任务主循环：阻塞等 LEDQueue 的消息，收到就去点灯
   * 参    数：argument  未使用，任务参数
   * 返 回 值：无
-  * 补    充：队列里传的是指针，所以释放这一步必须做，否则每次点灯都漏一块内存
+  * 补    充：[2026-11-27 规约④] 队列元素按值传递（LEDMessage 8B），不再堆分配/释放，
+  *           消除"指针+pvPortMalloc 传小结构体"的堆开销与碎片
   */
 void StartLEDTask(void *argument)
 {
@@ -26,7 +27,7 @@ void StartLEDTask(void *argument)
 
   for(;;)
   {
-    LEDMessage *msg = NULL;
+    LEDMessage msg;
 
     Watchdog_Heartbeat(WDT_TASK_LED);
 
@@ -34,9 +35,9 @@ void StartLEDTask(void *argument)
     if(osMessageQueueGet(LEDQueueHandle, &msg, NULL, 1000U) == osOK)
     {
       /*板载 LED 低电平点亮，On 输出 RESET，Off 输出 SET*/
-      GPIO_PinState pinLevel = (msg->state == LEDState_On) ? GPIO_PIN_RESET : GPIO_PIN_SET;
+      GPIO_PinState pinLevel = (msg.state == LEDState_On) ? GPIO_PIN_RESET : GPIO_PIN_SET;
 
-      switch(msg->color)
+      switch(msg.color)
       {
         case LEDColor_Green:
           HAL_GPIO_WritePin(led_green_GPIO_Port, led_green_Pin, pinLevel);
@@ -49,7 +50,6 @@ void StartLEDTask(void *argument)
         default:
           break;
       }
-      vPortFree(msg);   /*消费后释放生产者分配的内存*/
     }
   }
 }

@@ -24,7 +24,7 @@
 #include <string.h>
 
 
-#define WIFI_TASK_STACK_SIZE 3072U   /* 字节;s_resp/s_snap 均为 static,栈只放调用帧 */
+#define WIFI_TASK_STACK_SIZE 2048U   /* 字节；[2026-11-27 实测] 3072→2048，最低水位 431 字(1724B 空闲)，故尚有 700B 余量 */
 #define RESYNC_PERIOD_MS     (30U * 60U * 1000U)
 #define RECONNECT_PERIOD_MS  10000U  /* 掉线后自动重连间隔 */
 #define OTA_BOOT_CHECK_DELAY_MS 60000U  /* 首次联网后静默检查更新的延时：每 boot 最多一次 */
@@ -363,6 +363,56 @@ WifiCred_t *Wifi_CredBuffer(void)
 void Wifi_CredMarkSaved(void)
 {
     s_haveCred = 1U;
+}
+
+/**
+  * 功    能：取当前已连接的 SSID（GUI WiFi 列表"当前连接"绿点判断用）
+  * 参    数：out  输出缓冲（容量 >= WIFI_SSID_LEN+1）；cap  缓冲容量
+  * 返 回 值：1=已连接且已拷入；0=未连接或参数非法
+  * 补    充：[2026-11-28 真机修复] 原版返回 s_cred.ssid 裸指针——GuiTask strcmp 读、
+  *            WifiTask JOIN 成功后 memset/strncpy 写，撕裂读到无 \0 的内存越界，
+  *            HardFault 后被 IWDG 复位（用户点进 WiFi 页必现的根因）。
+  *            改临界区内拷贝：读侧短临界区，写侧（WifiCmd.c）填充段同口径互斥。
+  */
+uint8_t Wifi_GetConnectedSsid(char *out, uint8_t cap)
+{
+    uint8_t ok = 0U;
+
+    if ((out == NULL) || (cap == 0U))
+    {
+        return 0U;
+    }
+
+    taskENTER_CRITICAL();
+    if (s_connected != 0U)
+    {
+        (void)strncpy(out, s_cred.ssid, (size_t)(cap - 1U));
+        out[cap - 1U] = '\0';
+        ok = 1U;
+    }
+    taskEXIT_CRITICAL();
+    return ok;
+}
+
+/**
+  * 功    能：判断某 SSID 是否为已保存的凭据（GUI 列表标 Saved/New 用）
+  * 参    数：ssid  待比较热点名，可为 NULL
+  * 返 回 值：1=与已保存凭据同名，0=不是
+  * 补    充：[2026-11-28 真机修复] 比较挪进临界区，杜绝与写侧撕裂
+  */
+uint8_t Wifi_IsSavedSsid(const char *ssid)
+{
+    uint8_t r = 0U;
+
+    if (ssid == NULL)
+    {
+        return 0U;
+    }
+
+    taskENTER_CRITICAL();
+    r = ((s_haveCred != 0U) && (strcmp(ssid, s_cred.ssid) == 0)) ? 1U : 0U;
+    taskEXIT_CRITICAL();
+    return r;
 }
 
 

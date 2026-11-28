@@ -354,17 +354,11 @@ void StartCommandTask(void *argument)
               continue;   /*不支持的颜色，跳过这一对*/
             }
 
-            LEDMessage *message = pvPortMalloc(sizeof(LEDMessage));
-            if(message != NULL)
-            {
-              message->color = color;
-              message->state = (command[i + 1U] != 0U) ? LEDState_On : LEDState_Off;
-              /*0 tick 投递，队列满就释放，不漏内存*/
-              if(osMessageQueuePut(LEDQueueHandle, &message, 0U, 0U) != osOK)
-              {
-                vPortFree(message);
-              }
-            }
+            LEDMessage message;             /*[2026-11-27 规约④] 8B 按值入队，不再堆分配*/
+            message.color = color;
+            message.state = (command[i + 1U] != 0U) ? LEDState_On : LEDState_Off;
+            /*0 tick 投递，队列满就丢弃，消息在栈上无需释放*/
+            (void)osMessageQueuePut(LEDQueueHandle, &message, 0U, 0U);
           }
         }
 

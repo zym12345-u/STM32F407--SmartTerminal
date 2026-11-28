@@ -113,7 +113,7 @@ void MonitorTask_Create(void)
 {
     const osThreadAttr_t attr = {
         .name       = "MonitorTask",
-        .stack_size = 256 * 4,
+        .stack_size = 224 * 4,   /*[2026-11-27 实测] 1024→896 字节，最低水位 125 字(500B 空闲)，beats[320] 在栈上*/
         .priority   = (osPriority_t)osPriorityHigh,   /*高优先级，保证监控及时*/
     };
     (void)osThreadNew(StartMonitorTask, NULL, &attr);
