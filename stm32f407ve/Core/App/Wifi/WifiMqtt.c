@@ -15,6 +15,7 @@
 #include "bsp_SDCard.h"
 #include "WifiNet.h"
 #include "WifiTaskInternal.h"
+#include "comm_log.h"       /*[2026-11-27] 通信监视页登记*/
 #include "usart.h"
 #include <stdio.h>
 #include <string.h>
@@ -192,6 +193,7 @@ static void Wifi_OtaReply(const char *json)
 {
     if (Mqtt_Publish(MQTT_TOPIC_OTA, json, MQTT_QOS1, 0U) == 0U)
     {
+        CommLog_PushText(1U, json);         /*[2026-11-27] 通信监视页：OTA 回复*/
         Wifi_OtaOutSet(json);
     }
 }
@@ -393,18 +395,12 @@ static void Wifi_HandleOtaTopic(const MqttCommand_t *msg)
   */
 static void Wifi_PostLed(LEDColor color, LEDState state)
 {
-    LEDMessage *msg = pvPortMalloc(sizeof(LEDMessage));
-
-    if (msg == NULL)
-    {
-        UART_Printf("[MQTT] led dropped: no heap\r\n");
-        return;
-    }
-    msg->color = color;
-    msg->state = state;
+    LEDMessage msg;                       /*[2026-11-27 规约④] 8B 按值入队，不再堆分配*/
+    msg.color = color;
+    msg.state = state;
     if (osMessageQueuePut(LEDQueueHandle, &msg, 0U, 0U) != osOK)
     {
-        vPortFree(msg);
+        UART_Printf("[MQTT] led dropped: queue full\r\n");
     }
 }
 
@@ -464,6 +460,12 @@ void Wifi_PublishTelemetry(const ClockData_t *now)
 
     if (n > 0)
     {
+        /*[2026-11-27] 通信监视页：遥测 1Hz 太密，限流每 10 帧登 1 条，免得把 OTA 事件挤出环形*/
+        static uint8_t s_telLogCnt = 0U;
+        if ((++s_telLogCnt % 10U) == 1U)
+        {
+            CommLog_PushText(1U, "PUB telemetry");
+        }
         (void)Mqtt_Publish(MQTT_TOPIC_TELEMETRY, json, MQTT_QOS0, 0U);
     }
 }
@@ -484,6 +486,8 @@ void Wifi_HandleMqttCommands(void)
     {
         const char *cmd;
 
+        CommLog_PushText(0U, c.payload);    /*[2026-11-27] 通信监视页：收到的下行命令*/
+
         /*来源主题决定语义：ota 主题的 ver 通知不能当成普通控制命令解析*/
         if (strcmp(c.topic, MQTT_TOPIC_OTA) == 0)
         {
@@ -495,6 +499,7 @@ void Wifi_HandleMqttCommands(void)
         if ((cmd != NULL) && (strncmp(cmd, "\"ping\"", 6U) == 0))
         {
             (void)Mqtt_Publish(MQTT_TOPIC_TELEMETRY, "{\"ack\":\"pong\"}", MQTT_QOS1, 0U);
+            CommLog_PushText(1U, "{\"ack\":\"pong\"}");
         }
         else if ((cmd != NULL) && (strncmp(cmd, "\"led\"", 5U) == 0))
         {
@@ -509,6 +514,7 @@ void Wifi_HandleMqttCommands(void)
             (void)snprintf(ack, sizeof(ack), "{\"ack\":\"led\",\"ok\":1,\"on\":%u}",
                            (unsigned)((ledState == LEDState_On) ? 1U : 0U));
             (void)Mqtt_Publish(MQTT_TOPIC_TELEMETRY, ack, MQTT_QOS1, 0U);
+            CommLog_PushText(1U, ack);
         }
         else if ((cmd != NULL) && (strncmp(cmd, "\"ota\"", 5U) == 0))
         {
@@ -521,6 +527,7 @@ void Wifi_HandleMqttCommands(void)
         else
         {
             (void)Mqtt_Publish(MQTT_TOPIC_TELEMETRY, "{\"ack\":\"unknown\"}", MQTT_QOS0, 0U);
+            CommLog_PushText(1U, "{\"ack\":\"unknown\"}");
         }
     }
 }

@@ -11,6 +11,7 @@
 #include "usart.h"          /* UART_Printf */
 #include "bsp_IWDG.h"       /* Watchdog_Heartbeat / WDT_TASK_CAN */
 #include "bsp_CAN.h"
+#include "comm_log.h"       /*[2026-11-27] 通信监视页登记*/
 #include "CanData.h"
 #include "SensorData.h"     /*g_sensorData 是唯一数据源，不另采不另存*/
 #include "LEDType.h"        /* LEDMessage: 命令下行复用既有 LED 通道 */
@@ -127,29 +128,22 @@ static void CAN_PrintStateIfNeeded(CanBusState_t cur, uint8_t tec, uint8_t rec, 
     }
 }
 
-/*LEDQueue 元素是指针：LEDTask 负责点灯并 vPortFree，本任务只当生产者*/
+/*LEDQueue 元素按值传递（8B 小消息 [2026-11-27 规约④]）：本任务只当生产者*/
 extern osMessageQueueId_t LEDQueueHandle;
 
 /**
   * 功    能：往 LEDQueue 投一条点灯指令，由 LEDTask 真正执行
   * 参    数：color  目标灯，LEDColor_Green / LEDColor_Blue；state  目标状态
-  * 返 回 值：无，堆或队列满时静默丢弃
-  * 补    充：队列元素是 LEDMessage 指针，所以要 malloc；堆耗尽或队列满就静默丢弃，
-  *            不能让一次点灯失败拖累 CAN 应答
+  * 返 回 值：无，队列满时静默丢弃
+  * 补    充：[2026-11-27 规约④] 消息 8B 按值入队，不再 pvPortMalloc；
+  *            队列满静默丢弃，不能让一次点灯失败拖累 CAN 应答
   */
 static void CAN_LedPost(LEDColor color, LEDState state)
 {
-    LEDMessage *msg = (LEDMessage *)pvPortMalloc(sizeof(LEDMessage));
-    if (msg == NULL)
-    {
-        return;                            /* 堆耗尽: 丢弃本次控制, 不影响 CAN 应答 */
-    }
-    msg->color = color;
-    msg->state = state;
-    if (osMessageQueuePut(LEDQueueHandle, &msg, 0U, 0U) != osOK)
-    {
-        vPortFree(msg);                    /* 队列满: 释放并丢弃 */
-    }
+    LEDMessage msg;
+    msg.color = color;
+    msg.state = state;
+    (void)osMessageQueuePut(LEDQueueHandle, &msg, 0U, 0U);   /*队列满: 丢弃，无内存需释放*/
 }
 
 /**
@@ -337,6 +331,7 @@ void StartCanTask(void *argument)
             }
             UART_Printf("[CAN] rx id=0x%03lX dlc=%u data=%s\r\n",
                         (unsigned long)msg.id, (unsigned)msg.dlc, hex);
+            CommLog_PushCan(0U, msg.id, msg.data, msg.dlc);   /*[2026-11-27] 通信监视页*/
 
             /*按 ID 分发：0x201 走命令处理并回 0x281，其余只打印*/
             if (msg.id == CAN_ID_CMD)
@@ -416,7 +411,7 @@ void CanTask_Create(void)
 {
     const osThreadAttr_t attr = {
         .name       = "CanTask",
-        .stack_size = 256 * 4,                          /*CMSIS 单位是字节：1024 字节；256 字只是换算结果*/
+        .stack_size = 224 * 4,                          /*[2026-11-27 实测] 1024→896 字节，最低水位 141 字(564B 空闲)*/
         .priority   = (osPriority_t)osPriorityNormal,   /*与 ModbusTask 同级*/
     };
     (void)osThreadNew(StartCanTask, NULL, &attr);

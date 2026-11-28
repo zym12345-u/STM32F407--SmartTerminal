@@ -7,6 +7,7 @@
 #include "bsp_CAN.h"
 #include "can.h"          /* hcan1: CubeMX 生成 */
 #include "usart.h"        /* UART_Printf */
+#include "comm_log.h"     /*[2026-11-27] 通信监视页登记*/
 #include "cmsis_os2.h"
 #include "FreeRTOS.h"
 #include "queue.h"
@@ -298,6 +299,7 @@ uint8_t CAN_TxPump(const CanMsg_t *msg)
     }
 
     s_stats.tx_total++;             /* 仅 CanTask 写 */
+    CommLog_PushCan(1U, msg->id, msg->data, msg->dlc);   /*[2026-11-27] 真正上总线的帧才进通信监视页*/
     return 0U;
 }
 
