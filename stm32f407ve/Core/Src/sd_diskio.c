@@ -6,6 +6,8 @@
  */
 #include "sd_diskio.h"
 #include "sdio.h"
+#include "usart.h"
+#include <stdio.h>
 
 #define SD_READ_TIMEOUT_MS   5000U   /*单次读写超时，远大于实际耗时，只防卡死*/
 
@@ -73,20 +75,46 @@ DSTATUS SD_status(BYTE lun)
 
 /**
   * 功    能：读扇区
+  * 补    充：[2026-11-29] 这张卡连续读大文件会偶发失败，实测错误码为
+  *            0x20(RX_OVERRUN) 与 0x08(DATA_TIMEOUT)，失败时卡状态停在 SENDDATA(5)。
+  *            "失败后整套 SDIO 重新初始化"实测更糟（重握手要几百 ms，还会连续失败），已回退。
+  *            这里只保留一次原地重试 + 把错误码打到串口；根治要么换卡，要么改 DMA 传输。
   */
 DRESULT SD_read(BYTE lun, BYTE *buff, DWORD sector, UINT count)
 {
+    uint8_t attempt;
+
     (void)lun;
 
     if (s_stat & STA_NOINIT)
     {
         return RES_NOTRDY;
     }
-    if (HAL_SD_ReadBlocks(&hsd, buff, sector, count, SD_READ_TIMEOUT_MS) != HAL_OK)
+
+    for (attempt = 0U; attempt < 2U; attempt++)
     {
-        return RES_ERROR;
+        if (HAL_SD_ReadBlocks(&hsd, buff, sector, count, SD_READ_TIMEOUT_MS) == HAL_OK)
+        {
+            return RES_OK;
+        }
+
+        /*用 UART_WriteRaw 而不是 UART_Printf：文件导出期间 printf 是静音的，
+         *这条关键信息会被吞掉*/
+        {
+            char dbg[80];
+            int  n = snprintf(dbg, sizeof(dbg),
+                              "\r\n[SD] read fail sec=%lu cnt=%u err=0x%08lX card=%u\r\n",
+                              (unsigned long)sector, (unsigned)count,
+                              (unsigned long)hsd.ErrorCode,
+                              (unsigned)HAL_SD_GetCardState(&hsd));
+            if (n > 0)
+            {
+                UART_WriteRaw((const uint8_t *)dbg, (uint16_t)n);
+            }
+        }
     }
-    return RES_OK;
+
+    return RES_ERROR;
 }
 
 /**

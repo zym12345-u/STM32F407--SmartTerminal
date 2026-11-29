@@ -152,7 +152,12 @@ void SystemClock_Config(void)
   RCC_OscInitStruct.PLL.PLLM = 25;
   RCC_OscInitStruct.PLL.PLLN = 336;
   RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
-  RCC_OscInitStruct.PLL.PLLQ = 4;
+  RCC_OscInitStruct.PLL.PLLQ = 7;
+  /*[2026-11-29] PLLQ 4 -> 7：PLL48CK 从 84MHz 降到 48MHz。
+   * F407 数据手册规定 SDIOCLK（即 PLL48CK 经 SDIOSEL）上限 48MHz，
+   * 之前 84MHz 超规格，表现为"连续读大文件随机 FR_DISK_ERR"（9K~51K 处中断）。
+   * 改后 SDIO_CK = 48/(4+2) = 8MHz，先验证稳定性，稳了再降分频提速。
+   * 顺带把 USB FS 需要的 48MHz 也备好了。*/
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
     Error_Handler();
