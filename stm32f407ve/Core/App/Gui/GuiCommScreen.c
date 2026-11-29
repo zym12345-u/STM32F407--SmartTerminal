@@ -54,6 +54,38 @@ static uint8_t s_lineTx[COMM_SHOW];      /*该行上次的颜色编码：0xFF �
 static uint8_t s_lineShown[COMM_SHOW];   /*该行当前是否可见，重复 add/clear 也是白开销 */
 static char    s_statTxt[56];
 
+/*[2026-11-29] 临时消息层：长按 CLR 导出时在状态行位置显示 "saving.../saved CM11290.CSV"，
+ * 到期后自动让位给正常状态行；不新增控件（池子紧），也不打断 500ms 刷新节奏。
+ * s_clrLong 用来吃掉长按抬手后紧跟的 CLICKED —— 否则长按会先导出再清屏。*/
+static uint32_t s_msgUntil;
+static char     s_msg[28];
+static uint8_t  s_clrLong;
+
+/**
+  * 功    能：临时消息是否还在有效期内（lv_tick 32 位回绕安全）
+  * 参    数：无
+  * 返 回 值：1=有效期内，0=已过期
+  */
+static uint8_t Comm_MsgActive(void)
+{
+    return (uint8_t)(((uint32_t)(lv_tick_get() - s_msgUntil) >= 0x80000000U) ? 1U : 0U);
+}
+
+/**
+  * 功    能：在状态行位置显示一条临时消息
+  * 参    数：msg  文本（ASCII）；holdMs  显示时长 ms
+  * 返 回 值：无
+  * 补    充：清空 s_statTxt，让消息过期后状态行一定重写一次（否则会被差量刷新跳过）
+  */
+static void Comm_SetMsg(const char *msg, uint32_t holdMs)
+{
+    (void)strncpy(s_msg, msg, sizeof(s_msg) - 1U);
+    s_msg[sizeof(s_msg) - 1U] = '\0';
+    s_msgUntil = lv_tick_get() + holdMs;
+    lv_label_set_text(s_lblStat, s_msg);
+    s_statTxt[0] = '\0';
+}
+
 /**
   * 功    能：按"变了才写"的规则更新一行日志
   * 参    数：i   行号 0~7；txt  NULL=隐藏该行；tx  0xFF=灰字(空态) 1=发 0=收
@@ -156,6 +188,12 @@ static void Comm_RefreshStat(void)
     char     mode[16];
     uint16_t backlog;
 
+    /*临时消息（导出进度）优先显示，过期再回到常规状态行*/
+    if (Comm_MsgActive() != 0U)
+    {
+        return;
+    }
+
     /*HOLD 期间 s_lastSeq 故意不动，seq 差就是"冻结后攒下的条数"，正好当积压量*/
     backlog = (uint16_t)(CommLog_Seq(s_commCh) - s_lastSeq);
     if (s_follow != 0U)
@@ -194,6 +232,26 @@ void CommRefreshTimerCb(lv_timer_t *timer)
     if (lv_scr_act() != s_commScr)
     {
         return;
+    }
+
+    /*导出结果回显：请求在长按里发出，真正写卡在 SdCardTask，这里只取结果*/
+    {
+        uint16_t rows = 0U;
+        char     nm[14];
+        uint8_t  st;
+
+        nm[0] = '\0';
+        st = CommDump_Poll(&rows, nm, (uint8_t)sizeof(nm));
+        if (st == COMMDUMP_ST_OK)
+        {
+            char m[28];
+            (void)snprintf(m, sizeof(m), "saved %u %s", (unsigned)rows, nm);
+            Comm_SetMsg(m, 3000U);
+        }
+        else if (st == COMMDUMP_ST_FAIL)
+        {
+            Comm_SetMsg("export FAIL", 3000U);
+        }
     }
 
     seq = CommLog_Seq(s_commCh);
@@ -298,6 +356,35 @@ static void CommHoldEventCb(lv_event_t *event)
 }
 
 /**
+  * 功    能：长按 CLR：把当前通道环形导出成 CSV（写卡交给 SdCardTask）
+  * 参    数：event  未使用
+  * 返 回 值：无
+  * 补    充：本回调只做"受理 + 显示 saving..."，绝不在这里碰 FatFs：
+  *            写一张卡要几十到上百 ms，放在 GUI 线程会直接卡住画面与触摸。
+  *            结果由 500ms 定时器 Poll 回来，成功显示 "saved N CM11290.CSV"。
+  */
+static void CommClrLongEventCb(lv_event_t *event)
+{
+    uint8_t rc;
+    (void)event;
+
+    s_clrLong = 1U;                       /*吃掉抬手时紧跟的 CLICKED*/
+    rc = CommDump_Request(s_commCh);
+    if (rc == COMMDUMP_OK)
+    {
+        Comm_SetMsg("saving...", 4000U);
+    }
+    else if (rc == COMMDUMP_NOSD)
+    {
+        Comm_SetMsg("no SD card", 2000U);
+    }
+    else
+    {
+        Comm_SetMsg("busy", 1500U);
+    }
+}
+
+/**
   * 功    能：CLR：清当前通道环形并立即显示空态
   * 参    数：event  未使用
   * 返 回 值：无
@@ -305,6 +392,13 @@ static void CommHoldEventCb(lv_event_t *event)
 static void CommClrEventCb(lv_event_t *event)
 {
     (void)event;
+
+    /*长按导出的抬手也会派发一次 CLICKED：这里吃掉，长按不算清屏*/
+    if (s_clrLong != 0U)
+    {
+        s_clrLong = 0U;
+        return;
+    }
 
     CommLog_Clear(s_commCh);
     s_lastSeq = 0U;
@@ -412,9 +506,13 @@ void GUI_CreateCommScreen(void)
         lv_obj_set_pos(s_lblLine[i], 8, (int16_t)(2 + i * 16));
     }
 
-    /*底部三键：HOLD/RESUME 同键 / CLR / BACK（样稿 96×24 @192，真机底边距同口径）*/
+    /*底部三键：HOLD/RESUME 同键 / CLR / BACK（样稿 96×24 @192，真机底边距同口径）
+     *CLR 额外挂长按：导出当前通道到 CSV（短按仍是清屏）*/
     s_btnHold = Comm_CreateKey(s_commScr, 6, 196, 96, 24, "HOLD", CommHoldEventCb);
-    (void)Comm_CreateKey(s_commScr, 110, 196, 96, 24, "CLR", CommClrEventCb);
+    {
+        lv_obj_t *btnClr = Comm_CreateKey(s_commScr, 110, 196, 96, 24, "CLR", CommClrEventCb);
+        lv_obj_add_event_cb(btnClr, CommClrLongEventCb, LV_EVENT_LONG_PRESSED, NULL);
+    }
     (void)Comm_CreateKey(s_commScr, 214, 196, 96, 24, "BACK", CommBackEventCb);
 
     Comm_FillLines(s_commCh);

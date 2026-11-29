@@ -11,6 +11,7 @@
 #include "bsp_SDCard.h"
 #include "bsp_LogFile.h"
 #include "bsp_History.h"
+#include "comm_log.h"
 #include "sdio.h"
 #include "usart.h"
 #include "ff.h"
@@ -172,6 +173,8 @@ static void StartSdCardTask(void *argument)
         LogFile_TaskRun();
         /*历史数据：到 10s 才真正写卡，其余轮次几乎零开销*/
         History_TaskRun();
+        /*通信日志导出：GUI 长按 CLR / 串口 comm dump 置标志，这里落盘*/
+        CommDump_TaskRun();
         (void)osDelay(20U);
     }
 }

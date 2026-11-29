@@ -26,6 +26,7 @@
 #include "WifiNet.h"
 #include "BmsData.h"
 #include "BmsSim.h"
+#include "comm_log.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -148,6 +149,31 @@ static void Command_HandleLine(const char *line)
   {
     Command_HandleBms((line[3] == ' ') ? (line + 4) : "");
     PowerMgr_Feed();
+    return;
+  }
+
+  if ((strncmp(line, "comm", 4U) == 0U) && ((line[4] == '\0') || (line[4] == ' ')))
+  {
+    /*通信日志导出：和长按 CLR 走同一条路径，串口里也能触发（现场没法点屏时用）
+     *写法：comm dump [0|1|2]  0=CAN 1=485 2=MQTT，缺省 0*/
+    unsigned int ch = 0U;
+    uint8_t      rc;
+    const char  *arg = (line[4] == ' ') ? (line + 5) : "";
+
+    if ((strncmp(arg, "dump", 4U) != 0) || ((arg[4] != '\0') && (arg[4] != ' ')))
+    {
+      UART_Printf("[CMD] usage: comm dump [0|1|2]\r\n");
+      return;
+    }
+    if (arg[4] == ' ')
+    {
+      (void)sscanf(arg + 5, "%u", &ch);
+    }
+    if (ch >= 3U) { ch = 0U; }
+    rc = CommDump_Request((uint8_t)ch);
+    UART_Printf("[CMD] comm dump ch=%u -> %s\r\n", ch,
+                (rc == COMMDUMP_OK) ? "accepted" :
+                ((rc == COMMDUMP_NOSD) ? "no SD" : "busy"));
     return;
   }
 

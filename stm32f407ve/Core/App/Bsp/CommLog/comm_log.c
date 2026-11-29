@@ -14,6 +14,10 @@
 #include <string.h>
 #include "FreeRTOS.h"
 #include "task.h"
+#include "ff.h"
+#include "bsp_SDCard.h"
+#include "ClockData.h"
+#include "usart.h"
 
 /*单通道环形：seq 累计入环总数（含被挤掉的），head 指向下一个写入槽*/
 typedef struct
@@ -45,6 +49,7 @@ static void Ring_Put(uint8_t ch, uint8_t tx, const char *text)
         r->drop++;                              /*挤掉的是未读条目，用户确实漏看了*/
     }
     r->item[r->head].tx = tx;
+    r->item[r->head].tick10 = (uint16_t)((xTaskGetTickCount() * portTICK_PERIOD_MS) / 10U);
     strncpy(r->item[r->head].text, text, COMMLOG_LEN - 1U);
     r->item[r->head].text[COMMLOG_LEN - 1U] = '\0';
     r->head = (uint16_t)((r->head + 1U) % COMMLOG_DEPTH);
@@ -191,4 +196,150 @@ uint16_t CommLog_Snapshot(uint8_t ch, CommLogItem out[COMMLOG_DEPTH])
     taskEXIT_CRITICAL();
 
     return cnt;
+}
+
+/*════════════════ 导出到 SD ════════════════*/
+
+#define COMMDUMP_ST_IDLE 0U
+#define COMMDUMP_ST_BUSY 1U
+
+static volatile uint8_t  s_dumpReq;                       /*1=有待处理请求*/
+static volatile uint8_t  s_dumpCh;
+static volatile uint8_t  s_dumpState = COMMDUMP_ST_IDLE;
+static volatile uint16_t s_dumpRows;
+static char              s_dumpName[14];                  /*短文件名，不含 "0:/"*/
+
+/**
+  * 功    能：请求导出（非阻塞）：只置标志，写卡由 SdCardTask 完成
+  * 参    数：ch  通道号
+  * 返 回 值：COMMDUMP_OK / COMMDUMP_NOSD / COMMDUMP_BUSY
+  * 补    充：必须在 GUI 线程只做这些，写卡会阻塞几十到上百 ms，放 GUI 上会卡画面
+  */
+uint8_t CommDump_Request(uint8_t ch)
+{
+    if (ch >= COMMLOG_CH_N) { return COMMDUMP_BUSY; }
+    if (SDCard_IsReady() == 0U) { return COMMDUMP_NOSD; }
+
+    taskENTER_CRITICAL();
+    if (s_dumpState == COMMDUMP_ST_BUSY)
+    {
+        taskEXIT_CRITICAL();
+        return COMMDUMP_BUSY;
+    }
+    s_dumpCh    = ch;
+    s_dumpReq   = 1U;
+    s_dumpState = COMMDUMP_ST_BUSY;
+    taskEXIT_CRITICAL();
+    return COMMDUMP_OK;
+}
+
+/**
+  * 功    能：GUI 取结果（读取即清除，避免同一条结果被显示两次）
+  * 参    数：见头文件
+  * 返 回 值：0 空闲 / 1 进行中 / COMMDUMP_ST_OK / COMMDUMP_ST_FAIL
+  */
+uint8_t CommDump_Poll(uint16_t *rows, char *name, uint8_t nameLen)
+{
+    uint8_t st;
+
+    taskENTER_CRITICAL();
+    st = s_dumpState;
+    if (st >= COMMDUMP_ST_OK)
+    {
+        if (rows != NULL) { *rows = s_dumpRows; }
+        if ((name != NULL) && (nameLen > 0U))
+        {
+            (void)strncpy(name, s_dumpName, (size_t)nameLen - 1U);
+            name[nameLen - 1U] = '\0';
+        }
+        s_dumpState = COMMDUMP_ST_IDLE;
+    }
+    taskEXIT_CRITICAL();
+    return st;
+}
+
+/**
+  * 功    能：真正把环形写进 CSV（只由 SdCardTask 调用）
+  * 参    数：无
+  * 返 回 值：无
+  * 补    充：文件名 8.3（_USE_LFN=0）：CM<MM><DD><0..9>.CSV，逐个试开，第一个开成功就用。
+  *            FIL/行缓冲/快照都在静态区：SdCardTask 栈只有 1280B，放栈上会溢出。
+  *            文本里的双引号换成单引号，避免把 CSV 引号结构打断。
+  */
+void CommDump_TaskRun(void)
+{
+    static FIL          f;
+    static char         line[112];
+    static CommLogItem  snap[COMMLOG_DEPTH];
+    ClockData_t         clk;
+    uint16_t            n;
+    uint16_t            i;
+    uint16_t            now10;
+    uint16_t            agoMs;
+    UINT                bw;
+    FRESULT             fr;
+    uint8_t             ch;
+    uint8_t             idx;
+    uint8_t             opened = 0U;
+    uint8_t             ok = 0U;
+
+    if (s_dumpReq == 0U) { return; }
+
+    ch = s_dumpCh;
+    s_dumpReq = 0U;                      /*单消费者：本函数只在 SdCardTask 里跑*/
+
+    n    = CommLog_Snapshot(ch, snap);
+    now10 = (uint16_t)((xTaskGetTickCount() * portTICK_PERIOD_MS) / 10U);
+    ClockData_Get(&clk);
+
+    for (idx = 0U; idx < 10U; idx++)
+    {
+        (void)snprintf(s_dumpName, sizeof(s_dumpName), "CM%02u%02u%u.CSV",
+                       (unsigned)clk.month, (unsigned)clk.day, (unsigned)idx);
+        (void)snprintf(line, sizeof(line), "0:/%s", s_dumpName);
+        fr = f_open(&f, line, FA_CREATE_NEW | FA_WRITE);
+        if (fr == FR_OK) { opened = 1U; break; }
+    }
+
+    if (opened == 0U)
+    {
+        UART_Printf("[COMM] dump FAIL: open (%u)\r\n", (unsigned)fr);
+        s_dumpRows  = n;
+        s_dumpState = COMMDUMP_ST_FAIL;
+        return;
+    }
+
+    /*表头带上绝对时间与通道名：CSV 每行只有相对时间，靠这行定位到具体时刻*/
+    (void)snprintf(line, sizeof(line),
+                   "# COMM %s export %04u-%02u-%02u %02u:%02u:%02u rows=%u\r\n"
+                   "ago_ms,dir,text\r\n",
+                   (ch == 0U) ? "CAN" : ((ch == 1U) ? "485" : "MQTT"),
+                   (unsigned)clk.year, (unsigned)clk.month, (unsigned)clk.day,
+                   (unsigned)clk.hour, (unsigned)clk.min, (unsigned)clk.sec,
+                   (unsigned)n);
+    fr = f_write(&f, line, (UINT)strlen(line), &bw);
+    ok = ((fr == FR_OK) && (bw == (UINT)strlen(line))) ? 1U : 0U;
+
+    for (i = 0U; (i < n) && (ok != 0U); i++)
+    {
+        char *p;
+
+        for (p = snap[i].text; *p != '\0'; p++)
+        {
+            if (*p == '"') { *p = '\''; }
+        }
+        agoMs = (uint16_t)((uint16_t)(now10 - snap[i].tick10) * 10U);
+        (void)snprintf(line, sizeof(line), "%u,%c,\"%s\"\r\n",
+                       (unsigned)agoMs, (snap[i].tx != 0U) ? 'T' : 'R', snap[i].text);
+        fr = f_write(&f, line, (UINT)strlen(line), &bw);
+        if ((fr != FR_OK) || (bw != (UINT)strlen(line))) { ok = 0U; }
+    }
+
+    (void)f_close(&f);
+
+    UART_Printf("[COMM] dump %s %s rows=%u\r\n",
+                (ok != 0U) ? "ok" : "FAIL", s_dumpName, (unsigned)n);
+
+    s_dumpRows  = n;
+    s_dumpState = (ok != 0U) ? COMMDUMP_ST_OK : COMMDUMP_ST_FAIL;
 }

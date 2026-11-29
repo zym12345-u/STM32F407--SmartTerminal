@@ -250,7 +250,10 @@
 /  These options have no effect at read-only configuration (_FS_READONLY = 1). */
 
 
-#define	_FS_LOCK	2
+#define	_FS_LOCK	4
+/*[2026-11-29] 2 -> 4：LOG.TXT 与 HIST.CSV 各常年占用一个锁槽，通信日志导出
+ * 再开 CSV 时返回 FR_TOO_MANY_OPEN_FILES(18)。4 槽 = 日志 + 历史 + 导出 + 1 备用，
+ * 每个槽约 8B BSS，代价可忽略。 */
 /* The option _FS_LOCK switches file lock function to control duplicated file open
 /  and illegal operation to open objects. This option must be 0 when _FS_READONLY
 /  is 1.

@@ -29,11 +29,14 @@
  *   MQTT "> {...}"            截断到 36 字符 288px
  */
 
-/* 单条日志：tx=1 发方向 / 0 收方向；text 去掉方向前缀后的正文 */
+/* 单条日志：tx=1 发方向 / 0 收方向；text 去掉方向前缀后的正文；
+ * tick10 是入环时刻（单位 10ms，16 位回绕 655s）——环里最老的条目也就几十秒，
+ * 导出 CSV 时用它算 "ago_ms"，让每一行有相对时间，而不是整份文件只有一个时间戳 */
 typedef struct
 {
-    uint8_t tx;
-    char    text[COMMLOG_LEN];
+    uint8_t  tx;
+    uint16_t tick10;
+    char     text[COMMLOG_LEN];
 } CommLogItem;
 
 /**
@@ -87,5 +90,41 @@ uint16_t CommLog_Dropped(uint8_t ch);
   * 返 回 值：有效条数 n（out[0..n-1] 合法，out[0] 最旧）
   */
 uint16_t CommLog_Snapshot(uint8_t ch, CommLogItem out[COMMLOG_DEPTH]);
+
+/* ── 导出到 SD（长按 CLR / 串口 "comm dump"）：GUI 只受理请求，写卡在 SdCardTask ──
+ * 分工：GUI 线程调 CommDump_Request 立即返回（写卡慢会卡死界面），
+ *       SdCardTask 主循环调 CommDump_TaskRun 真正落盘，GUI 再 Poll 结果。
+ * 文件名固定 8.3（ffconf.h 里 _USE_LFN=0，长文件名不可用）：
+ *   CM<MM><DD><序号>.CSV，序号 0~9 自动找空位，避免同一天多次导出互相覆盖。
+ * 内容：# 开头的表头 + "ago_ms,dir,text"，按从旧到新排列（与屏上一致）。
+ */
+#define COMMDUMP_OK     0U   /*请求已受理*/
+#define COMMDUMP_NOSD   1U   /*SD 未就绪*/
+#define COMMDUMP_BUSY   2U   /*上一次导出还没写完*/
+
+#define COMMDUMP_ST_OK   2U  /*Poll 返回值：写成功*/
+#define COMMDUMP_ST_FAIL 3U  /*Poll 返回值：写失败（开文件/写数据错）*/
+
+/**
+  * 功    能：请求把某通道当前环形导出成 CSV（非阻塞，只置标志）
+  * 参    数：ch  通道号 0=CAN 1=485 2=MQTT
+  * 返 回 值：COMMDUMP_OK / COMMDUMP_NOSD / COMMDUMP_BUSY
+  */
+uint8_t CommDump_Request(uint8_t ch);
+
+/**
+  * 功    能：SdCardTask 主循环里调用：有请求就快照 + 写卡（每轮 20ms 调一次，无请求几乎零开销）
+  * 参    数：无
+  * 返 回 值：无
+  */
+void CommDump_TaskRun(void);
+
+/**
+  * 功    能：GUI 侧取结果（读取即清除）
+  * 参    数：rows  成功时写回导出行数，可传 NULL；name  成功时写回短文件名，可传 NULL
+  *            nameLen  缓冲区长度（>=14 足够）
+  * 返 回 值：0=空闲无消息 1=进行中 COMMDUMP_ST_OK=成功 COMMDUMP_ST_FAIL=失败
+  */
+uint8_t CommDump_Poll(uint16_t *rows, char *name, uint8_t nameLen);
 
 #endif /* __COMM_LOG_H */
