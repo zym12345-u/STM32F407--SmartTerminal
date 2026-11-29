@@ -442,14 +442,16 @@ uint8_t CAN_LastErrorCode(void)
 }
 
 /**
-  * 功    能：读 TSR 的 TME0~TME2，统计还有几个发送邮箱是空的
+  * 功    能：读 TSR 的 TME0~TME2，数出还有几个发送邮箱是空的
   * 参    数：无
   * 返 回 值：0~3，0 表示三个邮箱全被占用（自动重传卡死时就是 0）
-  * 补    充：位段是 [28:26]，不是 [26:24]，偏移写成 26 才对
+  * 补    充：TME 是"每个邮箱一位"的位图（位 26/27/28），直接移位得到的是 0~7 的掩码，
+  *            所以必须数 1 的个数才是"空闲个数"。第一版没数，日志里打出 mbox=7 会被误读成 7 个邮箱
   */
 uint8_t CAN_FreeTxMailboxes(void)
 {
-    return (uint8_t)((hcan1.Instance->TSR >> 26) & 0x7U);
+    uint32_t tme = (hcan1.Instance->TSR >> 26) & 0x7U;
+    return (uint8_t)((tme & 1U) + ((tme >> 1) & 1U) + ((tme >> 2) & 1U));
 }
 
 /*接收中断*/
