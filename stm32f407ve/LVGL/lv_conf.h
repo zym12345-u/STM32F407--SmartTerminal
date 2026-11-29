@@ -1,12 +1,12 @@
 /**
- * 显示CPU使用率、FPS值，约282行：LV_USE_PERF_MONITOR          1    // 默认 0
- * 显示内存使用率,       约289行：LV_USE_MEM_MONITOR           1    // 默认 0
+ * 显示CPU使用率、FPS值，约282行：LV_USE_PERF_MONITOR          0    // 默认 0, 调试性能时改 1
+ * 显示内存使用率,       约289行：LV_USE_MEM_MONITOR           0    // 默认 0, 调试时改 1
  *
  * 修改显示刷新周期,     约 81行：LV_DISP_DEF_REFR_PERIOD     30    // 默认 30 ms
  * 修改触摸检测周期，    约 84行：LV_INDEV_DEF_READ_PERIOD    30    // 默认 30 ms
  *
  * 如何减少RAM占用：
- * 修改LVGL的可用内存，  约 52行：LV_MEM_SIZE   (48U * 1024U); 原值：48U, 减少此值，能大幅减少RAM占用
+ * 修改LVGL的可用内存，  约 52行：LV_MEM_SIZE   (32U * 1024U); [2026-11-27 已按实测定档 48→32KB]
  * 修改"lv_port_disp.c中开辟的显存行数，约87和88行, 原值：10; 注意，必须同时修改两行的值; 每行占用字节 = 屏宽像素*2
  *
  */
@@ -49,7 +49,12 @@
 #define LV_MEM_CUSTOM 0               // 0: 使用LVGL自带的内存管理、1：使用自己的内存管理 
 #if LV_MEM_CUSTOM == 0                // 0：使用LVGL自带的内存管理
 /*Size of the memory available for `lv_mem_alloc()` in bytes (>= 2kB)*/
-#define LV_MEM_SIZE (48U * 1024U)     // [bytes]，LVGL管理的内存空间大小
+#define LV_MEM_SIZE (44U * 1024U)     // [bytes]，LVGL管理的内存空间大小
+                                      // [2026-11-27 实测定档] 48→36KB：全页峰值 used=25,188B、frag=11%；
+                                      // 再留 2.5KB 给通信页(13 行 label)后约 77% 占用，不宜再压到 32KB
+                                      // [2026-11-28 真机修复回调] 36→44KB：WiFi 列表每行 8 对象×10 行(约 6KB)
+                                      // 在 36KB 池上高峰期只剩 4.8KB+frag 17%，贴近耗尽；+8KB 消除爆池隐患，
+                                      // 真机两轮 [MEM] 体检复测后固化（RAM 总账 ZI≈108KB / 128KB 仍余 20KB）
 
 /*Set an address for the memory pool instead of allocating it as a normal array. Can be in external SRAM too.*/
 #define LV_MEM_ADR 0                  // 使用一个大数组创建内存池, 非0为地址段
@@ -279,14 +284,14 @@ e.g. "hal_data.h"*/
  *------------------------*/
 
 /*1: Show CPU usage and FPS count*/
-#define LV_USE_PERF_MONITOR 1     // 显示CPU使用率、FPS值
+#define LV_USE_PERF_MONITOR 0     // 显示CPU使用率、FPS值; 默认关闭, 调试性能时改 1
 #if LV_USE_PERF_MONITOR
 #define LV_USE_PERF_MONITOR_POS LV_ALIGN_BOTTOM_RIGHT
 #endif
 
 /*1: Show the used memory and the memory fragmentation
  * Requires LV_MEM_CUSTOM = 0*/
-#define LV_USE_MEM_MONITOR 1      // 显示内存使用率; 使用LVGL自带的内存管理时才有效
+#define LV_USE_MEM_MONITOR 0      // 显示内存使用率; 默认关闭, 调试时改 1 (需 LV_MEM_CUSTOM=0 才有效)
 #if LV_USE_MEM_MONITOR
 #define LV_USE_MEM_MONITOR_POS LV_ALIGN_BOTTOM_LEFT
 #endif

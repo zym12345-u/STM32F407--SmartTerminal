@@ -21,6 +21,12 @@ static lv_obj_t *s_kb;
 static char      s_selSsid[WIFI_SSID_LEN + 1U];
 static uint8_t   s_wifiBusy;
 
+/*[2026-11-28 实测] 每个热点行约 8 个对象（按钮+SSID+点+4 格信号条+状态字），
+ * 真机上一轮扫描把 LVGL 池占用从 28KB 推到 39KB（45056 池只剩 5.8KB，87%）。
+ * 列表行数封顶 8 行：既够挑网，又能省下约 2.4KB 池（2 行 x 8 对象）。
+ * 扫描结果多于 8 个时只画前 8 个，多余的不再建对象（宁缺不崩）。 */
+#define WIFI_LIST_MAX_ROWS   8U
+
 /*WiFi 屏幕配网界面*/
 
 /*配网界面状态机，由当前页 + s_wifiBusy + evtQ 事件驱动
@@ -57,7 +63,6 @@ static void AnimSetTranslateY(void *var, int32_t v)
 static void WifiList_Refresh(void)
 {
     uint8_t i;
-    char item[64];
 
     lv_obj_clean(s_apList);
 
@@ -67,39 +72,129 @@ static void WifiList_Refresh(void)
         return;
     }
 
-    for (i = 0U; i < g_wifiScan.count; i++)
+    for (i = 0U; (i < g_wifiScan.count) && (i < WIFI_LIST_MAX_ROWS); i++)
     {
         const WifiAp_t *ap = &g_wifiScan.aps[i];
+        char    connSsid[WIFI_SSID_LEN + 1U];       /*[2026-11-28] 栈缓冲收拷贝，不再持有跨任务裸指针*/
+        uint8_t hasConn = Wifi_GetConnectedSsid(connSsid, (uint8_t)sizeof(connSsid));
+        uint8_t conn = ((hasConn != 0U) && (strcmp(connSsid, ap->ssid) == 0)) ? 1U : 0U;
+        uint8_t saved = (conn == 0U) ? Wifi_IsSavedSsid(ap->ssid) : 0U;
         lv_obj_t *btn;
         lv_obj_t *lbl;
+        lv_obj_t *dot;
         lv_color_t sigColor;
+        uint8_t bars;                /* 信号条点亮格数 1~4 */
+        uint8_t k;
+        const char *stateTxt;
+        lv_color_t stateClr;
 
-        /* 信号强度色阶:>-50 绿,>-70 黄,否则灰 */
+        /* 信号强度色阶(空心环用):>-50 绿,>-70 黄,否则灰 */
         if (ap->rssi > -50)      sigColor = COLOR_ACCENT_GREEN;
         else if (ap->rssi > -70) sigColor = COLOR_ACCENT_LIGHT;
         else                     sigColor = COLOR_TEXT_MUTED;
 
-        snprintf(item, sizeof(item), "%s  %ddBm%s",
-                 ap->ssid, (int)ap->rssi, (ap->sec != 0U) ? "  [*]" : "");
-        btn = lv_list_add_btn(s_apList, NULL, item);
+        /* 信号条点亮档(DESIGN §2 方案 A 词表):>-50 4格 / >-60 3格 / >-70 2格 / 其余1格 */
+        if (ap->rssi > -50)      bars = 4U;
+        else if (ap->rssi > -60) bars = 3U;
+        else if (ap->rssi > -70) bars = 2U;
+        else                     bars = 1U;
+
+        /* 行白底 radius 8，无边框；dBm 与 [*] 不上屏（数值改信号条，加密不改显示）
+         * [2026-11-28 防御] 每行约 8 个对象，池耗尽时 lv_list_add_btn 返回 NULL，
+         * 直接解引用会 HardFault——建不动就停，剩余行不再画（宁缺不崩） */
+        btn = lv_list_add_btn(s_apList, NULL, "");
+        if (btn == NULL)
+        {
+            break;
+        }
+        /* [2026-11-28 真机修复] lv_list_add_btn 源码里给按钮设了 LV_FLEX_FLOW_ROW——
+         * flex 横排会覆盖下面所有手动 align（点/信号条/状态字全被顶对齐横排，
+         * 真机上 4 根阶梯条变成"颠倒"状、SSID 位置也不对）。布局清 0 关掉 flex，
+         * 手动坐标才生效 */
+        lv_obj_set_layout(btn, 0);
         lv_obj_set_user_data(btn, (void *)(uint32_t)i);
         lv_obj_add_event_cb(btn, ApItemEventCb, LV_EVENT_CLICKED, NULL);
+        lv_obj_set_height(btn, 37);
         lv_obj_set_style_radius(btn, 8, 0);
         lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_color(btn, COLOR_CARD, 0);
-        lv_obj_set_style_border_color(btn, sigColor, 0);
-        lv_obj_set_style_border_width(btn, 1, 0);
-        lv_obj_set_style_pad_top(btn, 6, 0);
-        lv_obj_set_style_pad_bottom(btn, 6, 0);
+        lv_obj_set_style_border_width(btn, 0, 0);
+        lv_obj_set_style_pad_all(btn, 0, 0);
 
+        /* SSID：限宽 150 超长省略号；当前连接行 16px 充当加粗，其余 12px 主黑 */
         lbl = lv_obj_get_child(btn, 0);
-        if (lbl != NULL)
+        if (lbl == NULL)
         {
-            lv_obj_set_width(lbl, 280);                    /* 限宽 280,超长 SSID 省略号截断 */
-            lv_label_set_long_mode(lbl, LV_LABEL_LONG_DOT);
-            lv_obj_set_style_text_color(lbl, COLOR_TEXT, 0);
-            lv_obj_set_style_text_font(lbl, BSP_Font_Gbk16(), 0);
+            break;
         }
+        lv_label_set_text(lbl, ap->ssid);
+        lv_obj_set_width(lbl, 150);
+        lv_label_set_long_mode(lbl, LV_LABEL_LONG_DOT);
+        lv_obj_align(lbl, LV_ALIGN_LEFT_MID, 26, 0);
+        lv_obj_set_style_text_color(lbl, COLOR_AL_TEXT, 0);
+        lv_obj_set_style_text_font(lbl, (conn != 0U) ? BSP_Font_Ui16() : BSP_Font_Ui12(), 0);
+
+        /* 左侧点：当前连接=淡绿光环+绿实心；未连接=空心环（环色编码 RSSI 强弱补码） */
+        if (conn != 0U)
+        {
+            lv_obj_t *ring = lv_obj_create(btn);
+
+            lv_obj_remove_style_all(ring);
+            lv_obj_set_size(ring, 12, 12);
+            lv_obj_align(ring, LV_ALIGN_LEFT_MID, 7, 0);
+            lv_obj_set_style_bg_opa(ring, LV_OPA_COVER, 0);
+            lv_obj_set_style_bg_color(ring, lv_color_hex(0xc9eccf), 0);
+            lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, 0);
+            lv_obj_clear_flag(ring, LV_OBJ_FLAG_SCROLLABLE);
+
+            dot = lv_obj_create(ring);
+            lv_obj_remove_style_all(dot);
+            lv_obj_set_size(dot, 8, 8);
+            lv_obj_align(dot, LV_ALIGN_CENTER, 0, 0);
+            lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+            lv_obj_set_style_bg_color(dot, COLOR_AL_GREEN, 0);
+            lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+            lv_obj_clear_flag(dot, LV_OBJ_FLAG_SCROLLABLE);
+        }
+        else
+        {
+            dot = lv_obj_create(btn);
+            lv_obj_remove_style_all(dot);
+            lv_obj_set_size(dot, 8, 8);
+            lv_obj_align(dot, LV_ALIGN_LEFT_MID, 10, 0);
+            lv_obj_set_style_bg_opa(dot, LV_OPA_TRANSP, 0);
+            lv_obj_set_style_border_color(dot, sigColor, 0);
+            lv_obj_set_style_border_width(dot, 2, 0);
+            lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+            lv_obj_clear_flag(dot, LV_OBJ_FLAG_SCROLLABLE);
+        }
+
+        /* 4 格信号条：3px 宽、高 5/8/11/14，底边与 SSID 文字底边平齐（样稿 flex-end
+         * 对齐的是文字行高，不是 37px 行底）；点亮 var(--text) 暗格浅灰 */
+        for (k = 0U; k < 4U; k++)
+        {
+            static const uint8_t barH[4] = {5, 8, 11, 14};
+            lv_obj_t *bar = lv_obj_create(btn);
+
+            lv_obj_remove_style_all(bar);
+            lv_obj_set_size(bar, 3, barH[k]);
+            lv_obj_align_to(bar, lbl, LV_ALIGN_OUT_RIGHT_BOTTOM, (int16_t)(8 + k * 5), 0);
+            lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+            lv_obj_set_style_bg_color(bar, (k < bars) ? COLOR_AL_TEXT : lv_color_hex(0xd9d9d9), 0);
+            lv_obj_set_style_radius(bar, 1, 0);
+            lv_obj_clear_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
+        }
+
+        /* 右侧状态：Connected 绿 / Saved / New 灰（方案 A 词表） */
+        if (conn != 0U)           { stateTxt = "Connected"; stateClr = COLOR_AL_GREEN; }
+        else if (saved != 0U)     { stateTxt = "Saved";     stateClr = COLOR_AL_TEXT2; }
+        else                      { stateTxt = "New";       stateClr = COLOR_AL_TEXT2; }
+
+        lbl = lv_label_create(btn);
+        lv_label_set_text(lbl, stateTxt);
+        lv_obj_align(lbl, LV_ALIGN_RIGHT_MID, -10, 0);
+        lv_obj_set_style_text_color(lbl, stateClr, 0);
+        lv_obj_set_style_text_font(lbl, BSP_Font_Ui12(), 0);
     }
 }
 
@@ -337,7 +432,7 @@ void GUI_CreateWifiScreen(void)
     lblTitle = lv_label_create(s_wifiScr);
     lv_label_set_text(lblTitle, "WiFi Setup");
     lv_obj_set_style_text_color(lblTitle, COLOR_TEXT, 0);
-    lv_obj_set_style_text_font(lblTitle, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(lblTitle, BSP_Font_Ui12(), 0);
     lv_obj_set_pos(lblTitle, 8, 6);
 
     s_lblWifiStatus = lv_label_create(s_wifiScr);
@@ -350,32 +445,32 @@ void GUI_CreateWifiScreen(void)
     lv_obj_set_size(s_apList, 308, 168);             /* 308×168:底部留给 Rescan/Back 按钮 */
     lv_obj_set_pos(s_apList, 6, 28);
     lv_obj_set_style_bg_opa(s_apList, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(s_apList, COLOR_CARD, 0);
+    lv_obj_set_style_bg_color(s_apList, COLOR_AL_BG, 0);   /* 列表底用屏幕灰，白行才浮得出来 */
     lv_obj_set_style_border_color(s_apList, COLOR_CARD_BORDER, 0);
-    lv_obj_set_style_border_width(s_apList, 1, 0);
+    lv_obj_set_style_border_width(s_apList, 0, 0);
     lv_obj_set_style_radius(s_apList, 10, 0);
 
     /* 底部按钮 */
     s_btnRescan = lv_btn_create(s_wifiScr);
     lv_obj_remove_style_all(s_btnRescan);
     lv_obj_add_style(s_btnRescan, &Gui_Styles()->btnWifi, 0);
-    lv_obj_set_style_bg_opa(s_btnRescan, LV_OPA_60, LV_STATE_PRESSED);
+    lv_obj_add_style(s_btnRescan, &Gui_Styles()->pressed, LV_STATE_PRESSED);
     lv_obj_set_size(s_btnRescan, 150, 34);
     lv_obj_set_pos(s_btnRescan, 6, 200);
     lv_obj_add_event_cb(s_btnRescan, WifiRescanCb, LV_EVENT_CLICKED, NULL);
     lbl = lv_label_create(s_btnRescan);
-    lv_label_set_text(lbl, LV_SYMBOL_REFRESH "  Rescan");
+    lv_label_set_text(lbl, "Rescan");   /*[11-27] 删 LV_SYMBOL_REFRESH：符号回落 montserrat_14 与 ui12 基线不齐，是"按钮字对不上"根因；样稿为纯文字*/
     lv_obj_center(lbl);
 
     btn = lv_btn_create(s_wifiScr);
     lv_obj_remove_style_all(btn);
     lv_obj_add_style(btn, &Gui_Styles()->btnWifi, 0);
-    lv_obj_set_style_bg_opa(btn, LV_OPA_60, LV_STATE_PRESSED);
+    lv_obj_add_style(btn, &Gui_Styles()->pressed, LV_STATE_PRESSED);
     lv_obj_set_size(btn, 150, 34);
     lv_obj_set_pos(btn, 164, 200);
     lv_obj_add_event_cb(btn, WifiBackCb, LV_EVENT_CLICKED, NULL);
     lbl = lv_label_create(btn);
-    lv_label_set_text(lbl, LV_SYMBOL_LEFT "  Back");
+    lv_label_set_text(lbl, "Back");     /*[11-27] 删 LV_SYMBOL_LEFT，理由同上*/
     lv_obj_center(lbl);
 
     /* 密码输入弹层 */
@@ -409,7 +504,7 @@ void GUI_CreateWifiScreen(void)
     btn = lv_btn_create(s_pwdPanel);
     lv_obj_remove_style_all(btn);
     lv_obj_add_style(btn, &Gui_Styles()->btnWifi, 0);
-    lv_obj_set_style_bg_opa(btn, LV_OPA_60, LV_STATE_PRESSED);
+    lv_obj_add_style(btn, &Gui_Styles()->pressed, LV_STATE_PRESSED);
     lv_obj_set_size(btn, 56, 28);
     lv_obj_set_pos(btn, 202, 19);
     lv_obj_add_event_cb(btn, WifiPwdCancelCb, LV_EVENT_CLICKED, NULL);
@@ -420,7 +515,7 @@ void GUI_CreateWifiScreen(void)
     btn = lv_btn_create(s_pwdPanel);
     lv_obj_remove_style_all(btn);
     lv_obj_add_style(btn, &Gui_Styles()->btnGreen, 0);
-    lv_obj_set_style_bg_opa(btn, LV_OPA_60, LV_STATE_PRESSED);
+    lv_obj_add_style(btn, &Gui_Styles()->pressed, LV_STATE_PRESSED);
     lv_obj_set_size(btn, 52, 28);
     lv_obj_set_pos(btn, 262, 19);
     lv_obj_add_event_cb(btn, WifiPwdOkCb, LV_EVENT_CLICKED, NULL);
@@ -439,7 +534,7 @@ void GUI_CreateWifiScreen(void)
 }
 
 /**
-  * 功    能：在主屏放一个 WiFi 入口，显示当前状态，点进去是配网页
+  * 功    能：在主屏放第一颗药丸 WiFi，点进去是配网页
   * 参    数：scr  主屏对象
   * 返 回 值：无
   */
@@ -447,13 +542,13 @@ void GUI_CreateWifiEntry(lv_obj_t *scr)
 {
   lv_obj_t *btn = lv_btn_create(scr);
   lv_obj_remove_style_all(btn);
-  lv_obj_add_style(btn, &Gui_Styles()->btnWifi, 0);
-  lv_obj_set_style_bg_opa(btn, LV_OPA_60, LV_STATE_PRESSED);
-  lv_obj_set_size(btn, 150, 28);
-  lv_obj_set_pos(btn, 8, 138);
+  lv_obj_add_style(btn, &Gui_Styles()->pill, 0);
+  lv_obj_add_style(btn, &Gui_Styles()->pressed, LV_STATE_PRESSED);
+  lv_obj_set_size(btn, GUI_PILL_W, GUI_PILL_H);
+  lv_obj_set_pos(btn, GUI_PILL_X(0), GUI_PILL_Y);
   lv_obj_add_event_cb(btn, WifiEntryEventCb, LV_EVENT_CLICKED, NULL);
 
   lv_obj_t *lbl = lv_label_create(btn);
-  lv_label_set_text(lbl, LV_SYMBOL_WIFI "  WiFi");
+  lv_label_set_text(lbl, "WiFi");
   lv_obj_center(lbl);
 }

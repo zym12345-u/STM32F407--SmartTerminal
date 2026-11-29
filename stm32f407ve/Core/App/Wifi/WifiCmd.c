@@ -3,6 +3,8 @@
  * 只被 WifiTask 调用；共享状态通过 WifiTaskInternal.h 的接口读写。
  */
 #include "cmsis_os2.h"
+#include "FreeRTOS.h"       /*[2026-11-28] taskENTER_CRITICAL：s_cred 填充段互斥*/
+#include "task.h"
 
 #include "bsp_ESP8266.h"
 #include "bsp_OTA.h"
@@ -39,12 +41,18 @@ void DoJoinCmd(const WifiCmd_t *cmd)
         return;
     }
 
-    /*保存凭据只擦 4KB 块(busy 33ms)，不冻结 CPU，无需放宽 IWDG 窗口*/
+    /*保存凭据只擦 4KB 块(busy 33ms)，不冻结 CPU，无需放宽 IWDG 窗口
+     *[2026-11-28 真机修复] s_cred 的 memset+strncpy 填充段必须进临界区：
+     *GuiTask 的 Wifi_GetConnectedSsid/IsSavedSsid 在临界区里读同一块内存，
+     *裸写裸读撕裂会产生没有 \0 的 SSID，strcmp 越界 → HardFault → IWDG 复位。
+     *临界区只包几十 us 的内存填充；flash 落盘(busy 33ms)留在区外*/
     cred = Wifi_CredBuffer();
+    taskENTER_CRITICAL();
     memset(cred, 0, sizeof(*cred));
     cred->magic = WIFI_FLASH_MAGIC;
     (void)strncpy(cred->ssid, cmd->ssid, WIFI_SSID_LEN);
     (void)strncpy(cred->pwd,  cmd->pwd,  WIFI_PWD_LEN);
+    taskEXIT_CRITICAL();
     if (WifiStoreLfs_Save(cred) != 0U)
     {
         Wifi_CredMarkSaved();

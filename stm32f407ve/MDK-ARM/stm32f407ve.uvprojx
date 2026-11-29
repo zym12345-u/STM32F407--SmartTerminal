@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,STM32F407xx,MY_DISP_HOR_RES=320,MY_DISP_VER_RES=240</Define>
               <Undefine></Undefine>
-              <IncludePath>../Core/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Core/App/Types;../Core/App/Tasks;../LVGL;../LVGL/src;../LVGL/examples/porting;../Core/App/Bsp/LCD_ILI9341;../Core/App/Bsp/XPT2046;../Core/App/Bsp/I2CBus;../Core/App/Bsp/24C02;../Core/App/Bsp/BH1750;../Core/App/Bsp/DHT11;../Core/App/Bsp/ESP8266;../Core/App/Bsp/WifiStore;../Core/App/Bsp/RS485;../Core/App/Bsp/IWDG;../Core/App/Bsp/W25Q128;../Core/App/Bsp/OTA;../Middlewares/Third_Party/littlefs;../Core/App/Bsp/LittleFS;../Core/App/Bsp/Font;../Core/App/Bsp/CAN;../Core/App/Bsp/MQTT;../Middlewares/Third_Party/FatFS/src;../Core/App/Bsp/SDCard;../Core/App/Gui;../Core/App/Wifi;../Core/App/Bms</IncludePath>
+              <IncludePath>../Core/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Core/App/Types;../Core/App/Tasks;../LVGL;../LVGL/src;../LVGL/examples/porting;../Core/App/Bsp/LCD_ILI9341;../Core/App/Bsp/XPT2046;../Core/App/Bsp/I2CBus;../Core/App/Bsp/24C02;../Core/App/Bsp/BH1750;../Core/App/Bsp/DHT11;../Core/App/Bsp/ESP8266;../Core/App/Bsp/WifiStore;../Core/App/Bsp/RS485;../Core/App/Bsp/IWDG;../Core/App/Bsp/W25Q128;../Core/App/Bsp/OTA;../Middlewares/Third_Party/littlefs;../Core/App/Bsp/LittleFS;../Core/App/Bsp/Font;../Core/App/Bsp/CAN;../Core/App/Bsp/MQTT;../Core/App/Bsp/CommLog;../Middlewares/Third_Party/FatFS/src;../Core/App/Bsp/SDCard;../Core/App/Gui;../Core/App/Wifi;../Core/App/Bms</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -761,6 +761,11 @@
               <FileName>GuiBmsScreen.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/App/Gui/GuiBmsScreen.c</FilePath>
+            </File>
+            <File>
+              <FileName>GuiCommScreen.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/App/Gui/GuiCommScreen.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -3508,6 +3513,36 @@
               <FilePath>..\Core\App\Bsp\Font\bsp_font_gbk.c</FilePath>
             </File>
             <File>
+              <FileName>bsp_font_mono.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\App\Bsp\Font\bsp_font_mono.c</FilePath>
+            </File>
+            <File>
+              <FileName>comm_log.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\App\Bsp\CommLog\comm_log.c</FilePath>
+            </File>
+            <File>
+              <FileName>comm_log.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\Core\App\Bsp\CommLog\comm_log.h</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_font_mono.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\Core\App\Bsp\Font\bsp_font_mono.h</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_font_ui.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\App\Bsp\Font\bsp_font_ui.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_font_ui.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\Core\App\Bsp\Font\bsp_font_ui.h</FilePath>
+            </File>
+            <File>
               <FileName>bsp_gbk_map.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Core\App\Bsp\Font\bsp_gbk_map.c</FilePath>
@@ -3541,6 +3576,16 @@
               <FileName>bsp_LogFile.h</FileName>
               <FileType>5</FileType>
               <FilePath>../Core/App/Bsp/SDCard/bsp_LogFile.h</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_History.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/App/Bsp/SDCard/bsp_History.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_History.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>../Core/App/Bsp/SDCard/bsp_History.h</FilePath>
             </File>
           </Files>
         </Group>

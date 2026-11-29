@@ -65,6 +65,7 @@
 #include "usart.h"
 
 #include "bsp_RS485.h"
+#include "comm_log.h"       /*[2026-11-27] 通信监视页登记*/
 #include "bsp_IWDG.h"
 #include "SensorData.h"
 #include "LEDType.h"
@@ -195,29 +196,22 @@ static uint16_t MB_RegRead(uint16_t reg)
     }
 }
 
-/*LED 写入：经队列，生产者分配、消费者释放*/
+/*LED 写入：经队列，按值入队 [2026-11-27 规约④]*/
 /**
-  * 功    能：处理主机的写灯请求：malloc 一条 LEDMessage 投给 LEDQueue，同时更新影子寄存器
+  * 功    能：处理主机的写灯请求：填一条 LEDMessage 按值投给 LEDQueue，同时更新影子寄存器
   * 参    数：reg  只接受 0x0010/0x0011；value  非 0=亮，0=灭
   * 返 回 值：无
-  * 补    充：队列满了就释放掉丢弃，不能因为一次点灯失败把 Modbus 应答也拖住
+  * 补    充：队列满了就丢弃，不能因为一次点灯失败把 Modbus 应答也拖住；消息 8B 按值传递，无堆操作
   */
 static void MB_LedWrite(uint16_t reg, uint16_t value)
 {
-    LEDMessage *msg = pvPortMalloc(sizeof(LEDMessage));
-    if (msg == NULL)
-    {
-        return;                         /*堆耗尽丢弃控制，写仍算成功*/
-    }
+    LEDMessage msg;
 
-    if (reg == MB_REG_GREEN) { msg->color = LEDColor_Green; s_regGreen = value; }
-    else                     { msg->color = LEDColor_Blue;  s_regBlue  = value; }
-    msg->state = (value != 0U) ? LEDState_On : LEDState_Off;
+    if (reg == MB_REG_GREEN) { msg.color = LEDColor_Green; s_regGreen = value; }
+    else                     { msg.color = LEDColor_Blue;  s_regBlue  = value; }
+    msg.state = (value != 0U) ? LEDState_On : LEDState_Off;
 
-    if (osMessageQueuePut(LEDQueueHandle, &msg, 0U, 0U) != osOK)
-    {
-        vPortFree(msg);                 /*队列满释放丢弃，写仍算成功*/
-    }
+    (void)osMessageQueuePut(LEDQueueHandle, &msg, 0U, 0U);   /*队列满释放丢弃，写仍算成功*/
 }
 
 /*各功能码处理：入参为整帧(含地址与 CRC)，响应写 resp 并返回长度；广播只写不应答*/
@@ -351,6 +345,7 @@ static uint16_t MB_OnWriteMulti(const uint8_t *req, uint16_t reqLen,
   */
 static void MB_ProcessFrame(const uint8_t *frame, uint16_t len)
 {
+    CommLog_PushHex(0U, frame, len);        /*[2026-11-27] 通信监视页：收到的主站帧*/
     uint8_t  resp[MB_FRAME_MAX];
     uint16_t respLen = 0U;
     uint16_t crc;
@@ -393,6 +388,7 @@ static void MB_ProcessFrame(const uint8_t *frame, uint16_t len)
 
     resp[0] = MB_SLAVE_ADDR;                            /*应答用本站地址*/
     crc = MB_Crc16(resp, respLen);
+    CommLog_PushHex(1U, resp, respLen);                 /*[2026-11-27] 通信监视页：发出的应答帧*/
     resp[respLen++] = (uint8_t)(crc & 0xFFU);           /*CRC 低字节在前*/
     resp[respLen++] = (uint8_t)(crc >> 8);
 
@@ -489,7 +485,7 @@ void ModbusTask_Create(void)
 {
     const osThreadAttr_t attr = {
         .name = "ModbusTask",
-        .stack_size = 512 * 4,                          /*帧缓冲 256B 在栈上，栈给足裕量*/
+        .stack_size = 320 * 4,                          /*[2026-11-27 实测] 2048→1280 字节，最低水位 390 字(1560B 空闲)；帧缓冲 256B 在栈上*/
         .priority = (osPriority_t)osPriorityNormal,
     };
     (void)osThreadNew(StartModbusTask, NULL, &attr);

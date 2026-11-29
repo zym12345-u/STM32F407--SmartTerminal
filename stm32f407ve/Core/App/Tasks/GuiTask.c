@@ -53,12 +53,12 @@
 /* 主屏对象：WiFi/OTA 页返回时复用 */
 static lv_obj_t *s_mainScr;
 
-#define GUI_TASK_STACK_SIZE   2560U
+#define GUI_TASK_STACK_SIZE   2560U   /* [2026-11-27 实测] 保持 2560：裁到 2304 后只余 556B，而通信页 13 个 label 建在本栈上，不冒这个险 */
 
 
 /*可复用样式对象*/
 
-static GuiStyles_t s_styles;        /* 12 个可复用样式，初始化后只读 */
+static GuiStyles_t s_styles;        /* 19 个可复用样式（9 页级 + 10 Apple 浅色），初始化后只读 */
 
 /**
   * 功    能：初始化界面样式（圆角、配色、阴影等），建屏之前调一次
@@ -67,107 +67,150 @@ static GuiStyles_t s_styles;        /* 12 个可复用样式，初始化后只�
   */
 static void GUI_InitStyles(void)
 {
-  /* 背景:纵向渐变 */
+  /* 背景:纯色浅灰（原纵向渐变取消，DESIGN §1 禁渐变） */
   lv_style_init(&s_styles.bg);
   lv_style_set_bg_opa(&s_styles.bg, LV_OPA_COVER);
   lv_style_set_bg_color(&s_styles.bg, COLOR_BG_TOP);
-  lv_style_set_bg_grad_color(&s_styles.bg, COLOR_BG_BOT);
-  lv_style_set_bg_grad_dir(&s_styles.bg, LV_GRAD_DIR_VER);
-  lv_style_set_bg_main_stop(&s_styles.bg, 0);
-  lv_style_set_bg_grad_stop(&s_styles.bg, 255);
+  lv_style_set_border_width(&s_styles.bg, 0);
   lv_style_set_pad_all(&s_styles.bg, 0);
 
-  /* 卡片:圆角 + 边框 + 内边距 + 不透明背景 */
+  /* 卡片:白底 radius 8 + 内边距,无边框无阴影（层次靠 --bg 与 --card 底色差） */
   lv_style_init(&s_styles.card);
   lv_style_set_bg_opa(&s_styles.card, LV_OPA_COVER);
   lv_style_set_bg_color(&s_styles.card, COLOR_CARD);
-  lv_style_set_border_color(&s_styles.card, COLOR_CARD_BORDER);
-  lv_style_set_border_width(&s_styles.card, 1);
-  lv_style_set_radius(&s_styles.card, 12);
+  lv_style_set_border_width(&s_styles.card, 0);
+  lv_style_set_radius(&s_styles.card, 8);
   lv_style_set_pad_all(&s_styles.card, 8);
+  lv_style_set_shadow_width(&s_styles.card, 0);
 
-  /* 卡片数值:大号深色(白卡上极清晰) */
+  /* 卡片数值:16px 主文字 */
   lv_style_init(&s_styles.cardLabel);
   lv_style_set_text_color(&s_styles.cardLabel, COLOR_TEXT);
-  lv_style_set_text_font(&s_styles.cardLabel, &lv_font_montserrat_14);
+  lv_style_set_text_font(&s_styles.cardLabel, BSP_Font_Ui16());
 
-  /* 卡片标签:小号中灰 */
+  /* 卡片标签:12px 次级灰 */
   lv_style_init(&s_styles.cardSub);
   lv_style_set_text_color(&s_styles.cardSub, COLOR_CARD_TEXT_DARK);
-  lv_style_set_text_font(&s_styles.cardSub, &lv_font_montserrat_12);
+  lv_style_set_text_font(&s_styles.cardSub, BSP_Font_Ui12());
 
-  /* 绿灯按钮:绿色渐变 + 不透明背景 */
+  /* 成功色按钮:实心绿 + 白字,无渐变无阴影 */
   lv_style_init(&s_styles.btnGreen);
   lv_style_set_bg_opa(&s_styles.btnGreen, LV_OPA_COVER);
   lv_style_set_bg_color(&s_styles.btnGreen, COLOR_ACCENT_GREEN);
-  lv_style_set_bg_grad_color(&s_styles.btnGreen, COLOR_ACCENT_GREEN_D);
-  lv_style_set_bg_grad_dir(&s_styles.btnGreen, LV_GRAD_DIR_VER);
-  lv_style_set_bg_main_stop(&s_styles.btnGreen, 0);
-  lv_style_set_bg_grad_stop(&s_styles.btnGreen, 255);
   lv_style_set_radius(&s_styles.btnGreen, 14);
   lv_style_set_border_width(&s_styles.btnGreen, 0);
-  lv_style_set_shadow_width(&s_styles.btnGreen, 8);
-  lv_style_set_shadow_color(&s_styles.btnGreen, COLOR_ACCENT_GREEN_D);
-  lv_style_set_shadow_ofs_y(&s_styles.btnGreen, 2);
+  lv_style_set_shadow_width(&s_styles.btnGreen, 0);
   lv_style_set_text_color(&s_styles.btnGreen, lv_color_hex(0xffffff));
-  lv_style_set_text_font(&s_styles.btnGreen, &lv_font_montserrat_14);
+  lv_style_set_text_font(&s_styles.btnGreen, BSP_Font_Ui12());
 
-  /* 蓝灯按钮:蓝色渐变 + 不透明背景 */
+  /* 强调色按钮:实心蓝 + 白字,无渐变无阴影 */
   lv_style_init(&s_styles.btnBlue);
   lv_style_set_bg_opa(&s_styles.btnBlue, LV_OPA_COVER);
   lv_style_set_bg_color(&s_styles.btnBlue, COLOR_ACCENT_BLUE);
-  lv_style_set_bg_grad_color(&s_styles.btnBlue, COLOR_ACCENT_BLUE_D);
-  lv_style_set_bg_grad_dir(&s_styles.btnBlue, LV_GRAD_DIR_VER);
-  lv_style_set_bg_main_stop(&s_styles.btnBlue, 0);
-  lv_style_set_bg_grad_stop(&s_styles.btnBlue, 255);
   lv_style_set_radius(&s_styles.btnBlue, 14);
   lv_style_set_border_width(&s_styles.btnBlue, 0);
-  lv_style_set_shadow_width(&s_styles.btnBlue, 8);
-  lv_style_set_shadow_color(&s_styles.btnBlue, COLOR_ACCENT_BLUE_D);
-  lv_style_set_shadow_ofs_y(&s_styles.btnBlue, 2);
+  lv_style_set_shadow_width(&s_styles.btnBlue, 0);
   lv_style_set_text_color(&s_styles.btnBlue, lv_color_hex(0xffffff));
-  lv_style_set_text_font(&s_styles.btnBlue, &lv_font_montserrat_14);
+  lv_style_set_text_font(&s_styles.btnBlue, BSP_Font_Ui12());
 
-  /* WiFi 按钮:中性灰蓝渐变 + 不透明背景 */
+  /* 普通按钮:白底 + 1px hairline 描边 + 深色字（Back/Rescan/Cancel 等） */
   lv_style_init(&s_styles.btnWifi);
   lv_style_set_bg_opa(&s_styles.btnWifi, LV_OPA_COVER);
-  lv_style_set_bg_color(&s_styles.btnWifi, lv_color_hex(0x334155));
-  lv_style_set_bg_grad_color(&s_styles.btnWifi, lv_color_hex(0x1e293b));
-  lv_style_set_bg_grad_dir(&s_styles.btnWifi, LV_GRAD_DIR_VER);
-  lv_style_set_bg_main_stop(&s_styles.btnWifi, 0);
-  lv_style_set_bg_grad_stop(&s_styles.btnWifi, 255);
-  lv_style_set_radius(&s_styles.btnWifi, 10);
+  lv_style_set_bg_color(&s_styles.btnWifi, COLOR_CARD);
+  lv_style_set_radius(&s_styles.btnWifi, 14);
   lv_style_set_border_color(&s_styles.btnWifi, COLOR_CARD_BORDER);
   lv_style_set_border_width(&s_styles.btnWifi, 1);
-  lv_style_set_text_color(&s_styles.btnWifi, lv_color_hex(0xffffff));
-  lv_style_set_text_font(&s_styles.btnWifi, &lv_font_montserrat_14);
+  lv_style_set_shadow_width(&s_styles.btnWifi, 0);
+  lv_style_set_text_color(&s_styles.btnWifi, COLOR_TEXT);
+  lv_style_set_text_font(&s_styles.btnWifi, BSP_Font_Ui12());
 
-  /* 状态栏文字(深色背景上用浅色) */
+  /* 状态/注解文字:12px 次级灰（浅底上不再是浅色字） */
   lv_style_init(&s_styles.status);
-  lv_style_set_text_color(&s_styles.status, lv_color_hex(0xcbd5e1));
-  lv_style_set_text_font(&s_styles.status, &lv_font_montserrat_12);
+  lv_style_set_text_color(&s_styles.status, COLOR_TEXT_MUTED);
+  lv_style_set_text_font(&s_styles.status, BSP_Font_Ui12());
 
   /* 卡片左侧色条 */
   lv_style_init(&s_styles.accentBar);
   lv_style_set_bg_opa(&s_styles.accentBar, LV_OPA_COVER);
   lv_style_set_radius(&s_styles.accentBar, 2);
 
-  /* LED 开关:背景(关态灰色) */
-  lv_style_init(&s_styles.swBg);
-  lv_style_set_bg_opa(&s_styles.swBg, LV_OPA_COVER);
-  lv_style_set_bg_color(&s_styles.swBg, lv_color_hex(0x64748b));
-  lv_style_set_radius(&s_styles.swBg, 20);
+  /* ══════ Apple 浅色组（DESIGN §1/§3/§4）══════
+   * 白卡一律无阴影、无边框，层次只靠 --bg 与 --card 的底色差；
+   * 阴影只留给主屏底部药丸——LVGL 阴影是软件逐像素混合，多一个就多一份每帧开销。 */
 
-  /* LED 开关:指示器(开态绿色/蓝色) */
-  lv_style_init(&s_styles.swIndOn);
-  lv_style_set_bg_opa(&s_styles.swIndOn, LV_OPA_COVER);
-  lv_style_set_radius(&s_styles.swIndOn, 20);
+  /* 白卡（内边距 0，给主屏绝对坐标用）:radius 8,无边框无阴影 */
+  lv_style_init(&s_styles.cardWhite);
+  lv_style_set_bg_opa(&s_styles.cardWhite, LV_OPA_COVER);
+  lv_style_set_bg_color(&s_styles.cardWhite, COLOR_AL_CARD);
+  lv_style_set_border_width(&s_styles.cardWhite, 0);
+  lv_style_set_radius(&s_styles.cardWhite, 8);
+  lv_style_set_pad_all(&s_styles.cardWhite, 0);
+  lv_style_set_shadow_width(&s_styles.cardWhite, 0);
 
-  /* LED 开关:旋钮(白色圆形) */
-  lv_style_init(&s_styles.swKnob);
-  lv_style_set_bg_opa(&s_styles.swKnob, LV_OPA_COVER);
-  lv_style_set_bg_color(&s_styles.swKnob, lv_color_hex(0xffffff));
-  lv_style_set_radius(&s_styles.swKnob, 20);
+  /* 1px hairline */
+  lv_style_init(&s_styles.hairline);
+  lv_style_set_bg_opa(&s_styles.hairline, LV_OPA_COVER);
+  lv_style_set_bg_color(&s_styles.hairline, COLOR_AL_HAIRLINE);
+  lv_style_set_border_width(&s_styles.hairline, 0);
+  lv_style_set_radius(&s_styles.hairline, 0);
+  lv_style_set_pad_all(&s_styles.hairline, 0);
+
+  /* 次级文字:12px 中灰 */
+  lv_style_init(&s_styles.txtMuted);
+  lv_style_set_text_color(&s_styles.txtMuted, COLOR_AL_TEXT2);
+  lv_style_set_text_font(&s_styles.txtMuted, BSP_Font_Ui12());
+
+  /* 标题/正文:16px 主文字色 */
+  lv_style_init(&s_styles.txtTitle);
+  lv_style_set_text_color(&s_styles.txtTitle, COLOR_AL_TEXT);
+  lv_style_set_text_font(&s_styles.txtTitle, BSP_Font_Ui16());
+
+  /* 数据等宽:8x16,只用于固定网格/hex（4bpp 抗锯齿） */
+  lv_style_init(&s_styles.txtMono);
+  lv_style_set_text_color(&s_styles.txtMono, COLOR_AL_TEXT);
+  lv_style_set_text_font(&s_styles.txtMono, BSP_Font_Mono8x16());
+
+  /* 数据数值:等宽 8x16（DESIGN §2 裁决档，行高对齐 GBK16），主屏三行数值用（4bpp 抗锯齿） */
+  lv_style_init(&s_styles.txtValue);
+  lv_style_set_text_color(&s_styles.txtValue, COLOR_AL_TEXT);
+  lv_style_set_text_font(&s_styles.txtValue, BSP_Font_Mono8x16());
+
+  /* 药丸键:白底 + 1px hairline 描边（白药丸放浅灰底上需要边界）+ 唯一阴影 */
+  lv_style_init(&s_styles.pill);
+  lv_style_set_bg_opa(&s_styles.pill, LV_OPA_COVER);
+  lv_style_set_bg_color(&s_styles.pill, COLOR_AL_CARD);
+  lv_style_set_border_color(&s_styles.pill, COLOR_AL_HAIRLINE);
+  lv_style_set_border_width(&s_styles.pill, 1);
+  lv_style_set_radius(&s_styles.pill, LV_RADIUS_CIRCLE);
+  lv_style_set_pad_all(&s_styles.pill, 0);
+  lv_style_set_shadow_color(&s_styles.pill, lv_color_black());
+  lv_style_set_shadow_width(&s_styles.pill, 3);
+  lv_style_set_shadow_ofs_y(&s_styles.pill, 1);
+  lv_style_set_shadow_opa(&s_styles.pill, LV_OPA_40);
+  lv_style_set_text_color(&s_styles.pill, COLOR_AL_TEXT);
+  lv_style_set_text_font(&s_styles.pill, BSP_Font_Ui12());
+
+  /* 按压态:叠在药丸/按钮上做反馈 */
+  lv_style_init(&s_styles.pressed);
+  lv_style_set_bg_opa(&s_styles.pressed, LV_OPA_COVER);
+  lv_style_set_bg_color(&s_styles.pressed, COLOR_AL_PRESSED);
+
+  /* 开关轨:关态中灰 */
+  lv_style_init(&s_styles.swTrack);
+  lv_style_set_bg_opa(&s_styles.swTrack, LV_OPA_COVER);
+  lv_style_set_bg_color(&s_styles.swTrack, COLOR_AL_TRACK);
+  lv_style_set_border_width(&s_styles.swTrack, 0);
+  lv_style_set_radius(&s_styles.swTrack, LV_RADIUS_CIRCLE);
+  lv_style_set_pad_all(&s_styles.swTrack, 0);
+
+  /* 滑块:白色 + 1px hairline 描边（去阴影，见 DESIGN §3 阴影规范） */
+  lv_style_init(&s_styles.swKnobLt);
+  lv_style_set_bg_opa(&s_styles.swKnobLt, LV_OPA_COVER);
+  lv_style_set_bg_color(&s_styles.swKnobLt, COLOR_AL_CARD);
+  lv_style_set_radius(&s_styles.swKnobLt, LV_RADIUS_CIRCLE);
+  lv_style_set_border_color(&s_styles.swKnobLt, COLOR_AL_HAIRLINE);
+  lv_style_set_border_width(&s_styles.swKnobLt, 1);
+  lv_style_set_shadow_width(&s_styles.swKnobLt, 0);
 }
 
 
@@ -200,13 +243,13 @@ GuiStyles_t *Gui_Styles(void)
 }
 
 /**
-  * 功    能：切回主屏，统一 250ms 淡入
+  * 功    能：切回主屏，统一 150ms 淡入（DESIGN §3：整屏重绘窗口从 250ms 压到 150ms）
   * 参    数：无
   * 返 回 值：无
   */
 void Gui_ShowMainScr(void)
 {
-  lv_scr_load_anim(s_mainScr, LV_SCR_LOAD_ANIM_FADE_ON, 250, 0, false);
+  lv_scr_load_anim(s_mainScr, LV_SCR_LOAD_ANIM_FADE_ON, 150, 0, false);
 }
 
 
@@ -246,6 +289,7 @@ void StartGuiTask(void *argument)
   GUI_CreateWifiScreen();
   GUI_CreateOtaScreen();
   GUI_CreateBmsScreen();
+  GUI_CreateCommScreen();   /* 通信监视页（P1）：预建，主屏 COMM 药丸切入 */
 
   /* LVGL 定时器挂在 lv_timer_handler() 上，只有主循环跑到它才执行 */
   /* 传感器刷新:1s */

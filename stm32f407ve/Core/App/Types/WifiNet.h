@@ -56,6 +56,11 @@ typedef struct
 extern WifiScanState_t g_wifiScan;
 
 
+/* 连接/凭据状态查询（GUI WiFi 列表行语义用，WifiTask 实现，GuiTask 上下文调用） */
+uint8_t Wifi_GetConnectedSsid(char *out, uint8_t cap);  /* 1=已连接且 out 已拷入 SSID（拷贝语义） */
+uint8_t     Wifi_IsSavedSsid(const char *ssid);       /* 1=该 SSID 是已保存的凭据 */
+
+
 /* 命令码 1~5；GuiTask/CommandTask 填并投队列，WifiTask 读 */
 #define WIFI_CMD_SCAN          1U
 #define WIFI_CMD_JOIN          2U

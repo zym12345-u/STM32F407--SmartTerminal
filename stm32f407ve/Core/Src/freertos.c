@@ -61,6 +61,7 @@ extern void SDCardTask_Create(void);    /*TF 卡延后初始化*/
 #include "bsp_lfs_port.h"              /*LittleFS 挂载*/
 #include "bsp_font_gbk.h"              /*外挂 GBK 字库自检*/
 #include "BmsSim.h"                    /*虚拟 AFE：无 BMS 硬件时产生电池数据*/
+#include "lvgl.h"                      /*内存体检要读 LVGL 池统计*/
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -73,6 +74,11 @@ extern void SDCardTask_Create(void);    /*TF 卡延后初始化*/
 /* 统计任务开关：1=每 5s 打印任务栈水位+CPU 占比（排查性能时开），0=关闭。
    默认关闭，因为它一次就是 10 多行，会和业务日志混在一起刷屏 */
 #define STATS_TASK_ENABLE   0
+
+/* 内存体检开关：1=上电第 20s、第 120s 各打印一轮快照，打完任务自杀；0=关闭。
+   用途是给「任务栈 / LVGL 池 / FreeRTOS 堆」定档找实测依据，只做一次性诊断。
+   定档完成后必须改回 0——它不是常驻功能，开着会白占 1KB 栈和一次 vTaskList 的开销 */
+#define MEM_AUDIT_ENABLE    0
 
 /* USER CODE END PD */
 
@@ -123,6 +129,9 @@ const osMessageQueueAttr_t CommandQueue_attributes = {
 /* USER CODE BEGIN FunctionPrototypes */
 #if STATS_TASK_ENABLE
 static void StartStatsTask(void *argument);   /*本文件的统计任务*/
+#endif
+#if MEM_AUDIT_ENABLE
+static void StartMemAuditTask(void *argument); /*本文件的内存体检任务*/
 #endif
 /* USER CODE END FunctionPrototypes */
 
@@ -176,7 +185,7 @@ void MX_FREERTOS_Init(void) {
 
   /* Create the queue(s) */
   /* creation of LEDQueue */
-  LEDQueueHandle = osMessageQueueNew (16, sizeof(LEDMessage*), &LEDQueue_attributes);
+  LEDQueueHandle = osMessageQueueNew (16, sizeof(LEDMessage), &LEDQueue_attributes);   /*[2026-11-27 规约④] 8B 消息按值入队，深度 16×8B=128B*/
 
   /* creation of CommandQueue */
   CommandQueueHandle = osMessageQueueNew (16, sizeof(uint8_t), &CommandQueue_attributes);
@@ -212,6 +221,17 @@ void MX_FREERTOS_Init(void) {
       .priority = (osPriority_t)osPriorityLow,
     };
     osThreadNew(StartStatsTask, NULL, &statsTaskAttr);
+  }
+#endif
+  /* 内存体检：只在 MEM_AUDIT_ENABLE=1 时建，跑完两轮自己退出 */
+#if MEM_AUDIT_ENABLE
+  {
+    static const osThreadAttr_t memAuditAttr = {
+      .name = "MemAudit",
+      .stack_size = 1024U,       /*字节；vTaskList 缓冲是 static，栈只放调用帧*/
+      .priority = (osPriority_t)osPriorityLow,
+    };
+    osThreadNew(StartMemAuditTask, NULL, &memAuditAttr);
   }
 #endif
   /* 所有任务建完后的稳态堆余量，调度器启动还会再占约 1536B */
@@ -372,5 +392,68 @@ static void StartStatsTask(void *argument)
   }
 }
 #endif  /* STATS_TASK_ENABLE */
+
+#if MEM_AUDIT_ENABLE
+/**
+  * 功    能：一次性内存体检：上电第 20s 与第 120s 各打印一轮，然后删掉自己
+  * 参    数：argument  未使用
+  * 返 回 值：无
+  * 补    充：两轮的意义不同——第 1 轮是"全部任务初启+主屏画完"的基线，
+  *            第 2 轮要人在这 100s 内把 BMS/WiFi/OTA 页都点一遍，才是各页峰值。
+  *            三个数字各管一件事：Stack 列决定任务栈该缩多少，
+  *            LVGL 的 used_pct/frag 两轮对比决定池该缩多少，堆的 min_ever 只作参考（堆不是优化对象）
+  *            注意：lv_mem_monitor_t.max_used 在 LVGL 8.3 不可信（实测 12,234B 比当前 used 还小），不拿它定档
+  */
+static void StartMemAuditTask(void *argument)
+{
+  static char buf[640];                                  /*vTaskList 输出，约 45B/任务*/
+  static const uint32_t waits[2] = { 20000U, 100000U };   /*第 20s，之后再等 100s*/
+  uint8_t i;
+
+  (void)argument;
+
+  for (i = 0U; i < 2U; i++)
+  {
+    (void)osDelay(waits[i]);
+
+    UART_Printf("\r\n========== [MEM] audit #%u ==========\r\n", (unsigned)(i + 1U));
+
+    /* 1) 各任务栈最低水位：Stack 列单位是"字"，×4 才是剩余字节数
+     *    数值越小说明该任务的栈定得越紧，缩栈依据就是这一列 */
+    vTaskList(buf);
+    UART_Printf("[MEM] task list: Name State Prio StackWords Num\r\n%s", buf);
+
+    /* 2) FreeRTOS 堆：min_ever 才是"曾经最坏过"的值，free 只是此刻的
+     *    注意堆里的空闲本身就是可用 RAM，调小 configTOTAL_HEAP_SIZE 不省空间 */
+    UART_Printf("[MEM] heap: free=%u min_ever=%u total=%u\r\n",
+                (unsigned)xPortGetFreeHeapSize(),
+                (unsigned)xPortGetMinimumEverFreeHeapSize(),
+                (unsigned)configTOTAL_HEAP_SIZE);
+
+    /* 3) LVGL 池：只拷结构体不打印——UART_Printf 要等互斥锁和 DMA，不能在临界区里调。
+     *    加临界区是因为 LVGL 不是线程安全的，遍历分配块时不能让 GUI 任务插入 lv_mem_alloc */
+    {
+      lv_mem_monitor_t mon;
+
+      taskENTER_CRITICAL();
+      lv_mem_monitor(&mon);
+      taskEXIT_CRITICAL();
+
+      /* max_used 这一栏不可信：LVGL 8.3 的 cur_used 在部分分配路径漏记，
+       * 2026-11-28 实测两轮占用从 28KB 涨到 39KB，max_used 始终停在 15127。
+       * 换成 free_biggest_size——占用 87% 时它才是"下一个大分配会不会失败"的判据 */
+      UART_Printf("[MEM] lvgl: total=%u free=%u used_pct=%u%% big_free=%u frag=%u%%\r\n",
+                  (unsigned)mon.total_size,
+                  (unsigned)mon.free_size,
+                  (unsigned)mon.used_pct,
+                  (unsigned)mon.free_biggest_size,
+                  (unsigned)mon.frag_pct);
+    }
+  }
+
+  UART_Printf("[MEM] audit done. Set MEM_AUDIT_ENABLE 0 when the numbers are recorded\r\n");
+  vTaskDelete(NULL);
+}
+#endif  /* MEM_AUDIT_ENABLE */
 /* USER CODE END Application */
 

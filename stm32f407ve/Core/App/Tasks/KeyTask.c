@@ -21,23 +21,17 @@ extern osMessageQueueId_t LEDQueueHandle;
 #define KEY_DEBOUNCE_CNT     3U
 
 /**
-  * 功    能：往 LEDQueue 投一条点灯指令：malloc 一条消息 → 填色和状态 → 投指针
+  * 功    能：往 LEDQueue 投一条点灯指令：填色和状态后按值入队
   * 参    数：color  目标灯，LEDColor_Green / LEDColor_Blue；state  目标状态，LEDState_On / LEDState_Off
   * 返 回 值：无
-  * 补    充：队列满说明消息没送出去，要立刻 free，否则泄漏
+  * 补    充：[2026-11-27 规约④] 8B 小消息按值入队，不再 pvPortMalloc，无泄漏风险
   */
 static void LED_PostMessage(LEDColor color, LEDState state)
 {
-  LEDMessage *msg = pvPortMalloc(sizeof(LEDMessage));   /*生产者分配，LEDTask 消费后释放*/
-  if(msg != NULL)
-  {
-    msg->color = color;
-    msg->state = state;
-    if(osMessageQueuePut(LEDQueueHandle, &msg, 0U, 0U) != osOK)
-    {
-      vPortFree(msg);   /*队列满立即释放，不漏内存*/
-    }
-  }
+  LEDMessage msg;
+  msg.color = color;
+  msg.state = state;
+  (void)osMessageQueuePut(LEDQueueHandle, &msg, 0U, 0U);   /*队列满即丢弃，无内存需释放*/
 }
 
 /**
