@@ -148,4 +148,17 @@ uint8_t CAN_FilterSet(uint32_t stdId, uint32_t mask);
   */
 void CAN_UpdateBusState(void);
 
+/**
+  * 功    能：排障口子——把 ESR/TSR 里"发不出去"最直接的两个字段读出来
+  * 参    数：无
+  * 返 回 值：LEC = 最后一次错误类型（0 无错/1 位填充/2 格式/3 ACK/4 隐性位/5 显性位/6 CRC）
+  *            TME = 3 个发送邮箱里空闲的个数（0 = 三个都被重传占死，新帧发不进去）
+  * 补    充：2026-11-29 现场排查用。tec 卡在 128 时：
+  *            LEC=3(ACK 错) 说明帧已上线但没人应答（对端没上电/波特率不符）
+  *            LEC=2/4/5(位错) 说明自己的位被总线改掉了，多半是收发器或 CANH/CANL 接错
+  *            TME=0 说明自动重传把邮箱占满了，此时 CAN_Send 必然返回失败
+  */
+uint8_t CAN_LastErrorCode(void);
+uint8_t CAN_FreeTxMailboxes(void);
+
 #endif /* __BSP_CAN_H */

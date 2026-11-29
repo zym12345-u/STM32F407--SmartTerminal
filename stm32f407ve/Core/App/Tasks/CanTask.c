@@ -96,8 +96,9 @@ static void CAN_PrintStateIfNeeded(CanBusState_t cur, uint8_t tec, uint8_t rec, 
     if (cur > s_lastState)
     {
         /* 恶化: 立即上报,不等待稳定 */
-        UART_Printf("[CAN] bus=%s tec=%u rec=%u\r\n",
-                    CAN_StateName(cur), (unsigned)tec, (unsigned)rec);
+        UART_Printf("[CAN] bus=%s tec=%u rec=%u lec=%u mbox=%u\r\n",
+                    CAN_StateName(cur), (unsigned)tec, (unsigned)rec,
+                    (unsigned)CAN_LastErrorCode(), (unsigned)CAN_FreeTxMailboxes());
         s_lastState = cur;
         s_stableCnt = 0U;
         s_lastPrint = nowMs;
@@ -108,8 +109,9 @@ static void CAN_PrintStateIfNeeded(CanBusState_t cur, uint8_t tec, uint8_t rec, 
         s_stableCnt++;
         if (s_stableCnt >= CAN_RECOVER_STABLE_CNT)
         {
-            UART_Printf("[CAN] bus=%s tec=%u rec=%u\r\n",
-                        CAN_StateName(cur), (unsigned)tec, (unsigned)rec);
+            UART_Printf("[CAN] bus=%s tec=%u rec=%u lec=%u mbox=%u\r\n",
+                        CAN_StateName(cur), (unsigned)tec, (unsigned)rec,
+                    (unsigned)CAN_LastErrorCode(), (unsigned)CAN_FreeTxMailboxes());
             s_lastState = cur;
             s_stableCnt = 0U;
             s_lastPrint = nowMs;
@@ -120,8 +122,9 @@ static void CAN_PrintStateIfNeeded(CanBusState_t cur, uint8_t tec, uint8_t rec, 
         /* 状态未变: 限流,避免 TEC 在阈值附近抖动时刷屏(R3) */
         if ((nowMs - s_lastPrint) >= CAN_STAT_PRINT_THROTTLE)
         {
-            UART_Printf("[CAN] bus=%s tec=%u rec=%u\r\n",
-                        CAN_StateName(cur), (unsigned)tec, (unsigned)rec);
+            UART_Printf("[CAN] bus=%s tec=%u rec=%u lec=%u mbox=%u\r\n",
+                        CAN_StateName(cur), (unsigned)tec, (unsigned)rec,
+                    (unsigned)CAN_LastErrorCode(), (unsigned)CAN_FreeTxMailboxes());
             s_lastPrint = nowMs;
         }
         s_stableCnt = 0U;

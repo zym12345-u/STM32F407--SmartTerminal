@@ -430,6 +430,28 @@ void CAN_UpdateBusState(void)
     s_stats.state = st;
 }
 
+/**
+  * 功    能：读 ESR 的 LEC 字段（最后一次错误类型），只读不清
+  * 参    数：无
+  * 返 回 值：0 无错 1 位填充 2 格式 3 ACK 4 隐性位 5 显性位 6 CRC 7 软件置位
+  * 补    充：LEC 只会被"下一次错误"覆盖，不会自动清零；配合 tec/rec 一起看才有意义
+  */
+uint8_t CAN_LastErrorCode(void)
+{
+    return (uint8_t)((hcan1.Instance->ESR & CAN_ESR_LEC) >> CAN_ESR_LEC_Pos);
+}
+
+/**
+  * 功    能：读 TSR 的 TME0~TME2，统计还有几个发送邮箱是空的
+  * 参    数：无
+  * 返 回 值：0~3，0 表示三个邮箱全被占用（自动重传卡死时就是 0）
+  * 补    充：位段是 [28:26]，不是 [26:24]，偏移写成 26 才对
+  */
+uint8_t CAN_FreeTxMailboxes(void)
+{
+    return (uint8_t)((hcan1.Instance->TSR >> 26) & 0x7U);
+}
+
 /*接收中断*/
 
 /**
