@@ -435,6 +435,9 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 #define UART1_PRINTF_BUF_SIZE  640U
 static char uart1PrintfBuf[UART1_PRINTF_BUF_SIZE];
 
+/*[2026-11-29] 文件导出期间的静音开关：UART_WriteRaw 直发原始字节时，
+ * 任何一行 printf 插进流里都会毁掉文件内容，所以导出前置 1、导出后清 0 */
+static volatile uint8_t uart1Quiet = 0U;
 /* 曾用它确认串口线上无交错，PC 录制侧重排所致，正常保持 0 */
 #define UART_DIAG_FRAME         0
 #if UART_DIAG_FRAME
@@ -455,6 +458,10 @@ void UART_Printf(const char *fmt, ...)
 {
   va_list ap;
   int len;
+
+  /*文件导出期间静音：见 UART_SetQuiet 的说明*/
+  if (uart1Quiet != 0U)
+    return;
 
   /* 内核未启动时不能取锁，句柄为空会直接挂死 */
   if (osKernelGetState() != osKernelRunning ||
@@ -536,6 +543,39 @@ void UART_Printf(const char *fmt, ...)
   }
 
   (void)osMutexRelease(uart1PrintfMutex);
+}
+
+/**
+  * 功    能：原始字节直发（不过日志文件、不加帧头）
+  * 参    数：buf  数据；len  字节数（单次建议 <=512，阻塞时间约 len/11.5 ms）
+  * 返 回 值：无
+  * 补    充：与 UART_Printf 共用同一把打印锁：拿不到锁时会让出 CPU，
+  *            所以别人正在打的那一行不会被从中间劈开
+  */
+void UART_WriteRaw(const uint8_t *buf, uint16_t len)
+{
+  if ((buf == NULL) || (len == 0U))
+    return;
+
+  if (osKernelGetState() != osKernelRunning || uart1PrintfMutex == NULL)
+  {
+    (void)HAL_UART_Transmit(&huart1, (uint8_t *)buf, len, 0xFFFFU);
+    return;
+  }
+
+  (void)osMutexAcquire(uart1PrintfMutex, osWaitForever);
+  (void)HAL_UART_Transmit(&huart1, (uint8_t *)buf, len, 0xFFFFU);
+  (void)osMutexRelease(uart1PrintfMutex);
+}
+
+/**
+  * 功    能：打开/关闭 UART_Printf 静音
+  * 参    数：on  1=静音（printf 直接返回），0=恢复
+  * 返 回 值：无
+  */
+void UART_SetQuiet(uint8_t on)
+{
+  uart1Quiet = (on != 0U) ? 1U : 0U;
 }
 
 /* 单字节中断接收：USART1 字节进 CommandQueue，USART3 字节进 RS485 环形缓冲 */

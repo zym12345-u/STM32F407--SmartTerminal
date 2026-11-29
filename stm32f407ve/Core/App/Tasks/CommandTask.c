@@ -27,6 +27,8 @@
 #include "BmsData.h"
 #include "BmsSim.h"
 #include "comm_log.h"
+#include "bsp_SDCard.h"
+#include "bsp_History.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -174,6 +176,39 @@ static void Command_HandleLine(const char *line)
     UART_Printf("[CMD] comm dump ch=%u -> %s\r\n", ch,
                 (rc == COMMDUMP_OK) ? "accepted" :
                 ((rc == COMMDUMP_NOSD) ? "no SD" : "busy"));
+    return;
+  }
+
+  if ((strncmp(line, "file", 4U) == 0U) && (line[4] == ' '))
+  {
+    /*串口取文件：file ls / file cat <8.3 文件名>
+     *读卡动作在 SdCardTask 里做（FatFs 非线程安全），这里只置请求*/
+    const char *arg = line + 5;
+
+    if (strcmp(arg, "ls") == 0)
+    {
+      uint8_t rc = SDCard_RequestList();
+      UART_Printf("[CMD] file ls -> %s\r\n", (rc == SDCARD_REQ_OK) ? "accepted" :
+                  ((rc == SDCARD_REQ_NOSD) ? "no SD" : "busy"));
+      return;
+    }
+    if (strcmp(arg, "hist") == 0)
+    {
+      /*HIST.CSV 被写句柄常年占着，只能走 History 自己的导出*/
+      (void)History_RequestDump();
+      UART_Printf("[CMD] file hist -> accepted (stream starts in ~20ms)\r\n");
+      return;
+    }
+    if (strncmp(arg, "cat ", 4U) == 0)
+    {
+      uint8_t rc = SDCard_RequestCat(arg + 4);
+      UART_Printf("[CMD] file cat %s -> %s\r\n", arg + 4,
+                  (rc == SDCARD_REQ_OK)     ? "accepted" :
+                  (rc == SDCARD_REQ_NOSD)   ? "no SD" :
+                  (rc == SDCARD_REQ_NAME)   ? "bad name (8.3 only)" : "busy");
+      return;
+    }
+    UART_Printf("[CMD] usage: file ls | file cat <NAME.EXT>\r\n");
     return;
   }
 

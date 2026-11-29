@@ -175,6 +175,8 @@ static void StartSdCardTask(void *argument)
         History_TaskRun();
         /*通信日志导出：GUI 长按 CLR / 串口 comm dump 置标志，这里落盘*/
         CommDump_TaskRun();
+        /*串口取文件：file ls / file cat 置标志，这里读卡并直发串口*/
+        SDCard_ServiceRequests();
         (void)osDelay(20U);
     }
 }

@@ -39,12 +39,96 @@ static uint8_t  s_rows;
 static uint32_t s_lastMs;
 static uint32_t s_retryMs;
 
+/*[2026-11-29] 串口导出请求：HIST.CSV 常年开着（FatFs 锁表占用），
+ * 外部再 f_open 会拿到 FR_LOCKED(16)。所以不能"另开一个句柄读"，
+ * 只能借这里已有的 s_file：f_sync → 定位到 0 读 → 读完整回末尾。*/
+static volatile uint8_t s_dumpReq;
+static FRESULT  s_lastFr;      /*最近一次 History_Open 的失败码，串口导出时打出来定位*/
+
+/*前置声明：导出函数在打开函数之前定义，需要先声明*/
+static uint8_t History_Open(void);
+
 /* 无符号时间比较：now 是否已到达 target（处理 32 位回绕） */
 static uint8_t TimeReached(uint32_t now, uint32_t target)
 {
     return ((int32_t)(now - target) >= 0) ? 1U : 0U;
 }
 
+/**
+  * 功    能：把整份 HIST.CSV 原样吐到串口（供 PC 端录制保存）
+  * 参    数：无
+  * 返 回 值：无
+  * 补    充：借用已打开的 s_file，读完必须把写指针放回末尾——否则 History_TaskRun
+  *            下一条记录会从第 0 字节开始覆盖，整份历史直接报废。
+  *            导出期间静音 UART_Printf，避免别的日志插进字节流。
+  */
+static void History_DumpToUart(void)
+{
+    static uint8_t buf[512];
+    uint32_t total = 0U;
+    UINT     br;
+    FRESULT  fr;
+
+    if (s_open == 0U)
+    {
+        if (History_Open() == 0U)
+        {
+            UART_Printf("[FILE] HIST not ready (fr=%u)\r\n", (unsigned)s_lastFr);
+            return;
+        }
+    }
+
+    (void)f_sync(&s_file);
+    fr = f_lseek(&s_file, 0U);
+    if (fr != FR_OK)
+    {
+        UART_Printf("[FILE] hist seek fail (%u)\r\n", (unsigned)fr);
+        (void)f_lseek(&s_file, f_size(&s_file));
+        return;
+    }
+
+    UART_Printf("[FILE] BEGIN HIST.CSV %lu\r\n", (unsigned long)f_size(&s_file));
+    UART_SetQuiet(1U);
+    for (;;)
+    {
+        uint8_t tries = 0U;
+
+        /*[2026-11-29] 实测：连续读这张卡偶发 FR_DISK_ERR（读 33KB 左右就断）。
+         * 每次失败回到本块起点重试 3 次，小卡偶发读错多半能过；
+         * 仍失败就带着已读字节数退出，用户至少能拿到前半段。*/
+        do
+        {
+            fr = f_read(&s_file, buf, (UINT)sizeof(buf), &br);
+            if (fr == FR_OK) { break; }
+            tries++;
+            HAL_Delay(10U);
+            (void)f_lseek(&s_file, (FSIZE_t)total);
+        } while (tries < 3U);
+
+        if ((fr != FR_OK) || (br == 0U)) { break; }
+        UART_WriteRaw(buf, (uint16_t)br);
+        total += br;
+        HAL_Delay(2U);   /*[2026-11-29] 块间让出 2ms：连续满速读这张卡会随机 FR_DISK_ERR*/
+    }
+    UART_SetQuiet(0U);
+
+    /*写指针回到末尾：这一步漏了就是"导出一次，历史数据被从头覆盖"*/
+    (void)f_lseek(&s_file, f_size(&s_file));
+
+    UART_Printf("[FILE] END HIST.CSV %lu bytes fr=%u\r\n",
+                (unsigned long)total, (unsigned)fr);
+}
+
+/**
+  * 功    能：请求导出 HIST.CSV（非阻塞，真正的读卡在 History_TaskRun 里）
+  * 参    数：无
+  * 返 回 值：1=已受理
+  */
+uint8_t History_RequestDump(void)
+{
+    s_dumpReq = 1U;
+    return 1U;
+}
 /**
   * 功    能：打开 CSV，文件为空时先写表头，并把写指针移到末尾
   * 参    数：无
@@ -58,6 +142,7 @@ static uint8_t History_Open(void)
     fr = f_open(&s_file, HISTORY_PATH, FA_OPEN_ALWAYS | FA_READ | FA_WRITE);
     if (fr != FR_OK)
     {
+        s_lastFr = fr;
         return 0U;
     }
 
@@ -143,6 +228,13 @@ void History_TaskRun(void)
     int          n;
     UINT         bw = 0U;
     FRESULT      fr;
+
+    /*串口导出优先：同一任务里做完再继续正常采样，不会和下面的写抢句柄*/
+    if (s_dumpReq != 0U)
+    {
+        s_dumpReq = 0U;
+        History_DumpToUart();
+    }
 
     if (s_open == 0U)
     {

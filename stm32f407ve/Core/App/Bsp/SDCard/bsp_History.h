@@ -16,4 +16,9 @@ uint8_t History_Init(void);
 /* 在主循环里周期调用：到点才采样，未到点直接返回 */
 void History_TaskRun(void);
 
+/* 请求把整份 HIST.CSV 经串口导出（file hist 命令用），1=已受理。
+ * HIST.CSV 常年被写句柄占着，外部 f_open 会拿到 FR_LOCKED(16)，
+ * 所以导出走写模块自己的句柄；读完写指针回末尾，不会覆盖历史 */
+uint8_t History_RequestDump(void);
+
 #endif /* __BSP_HISTORY_H */

@@ -29,6 +29,21 @@ extern "C" {
   */
 uint8_t SDCard_Init(void);
 
+/* ── 串口取文件（file ls / file cat）：命令线程只置请求，实际读卡在 SdCardTask ──
+ * 原因：FatFs 配置是 _FS_REENTRANT=0（非线程安全），而 CommandTask 与 SdCardTask
+ *       同时调 FatFs 会踩坏内部状态。把所有文件访问收敛到 SdCardTask 一条线程里最省事。
+ */
+#define SDCARD_REQ_OK    0U   /*请求已受理*/
+#define SDCARD_REQ_BUSY  1U   /*上一次还没做完*/
+#define SDCARD_REQ_NOSD  2U   /*SD 未就绪*/
+#define SDCARD_REQ_NAME  3U   /*文件名不合法（只接受 8.3）*/
+
+uint8_t SDCard_RequestList(void);
+uint8_t SDCard_RequestCat(const char *name);
+
+/* SdCardTask 主循环里调用：有请求就执行，无请求立即返回 */
+void SDCard_ServiceRequests(void);
+
 /**
   * 功    能：重新挂载 FatFS 卷 "0:/"（卡已识别但挂载/打开失败后的重试入口）
   * 参    数：无

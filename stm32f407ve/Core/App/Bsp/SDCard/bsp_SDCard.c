@@ -213,3 +213,142 @@ uint8_t SDCard_GetBusWidth(void)
 {
     return s_busWidth;
 }
+
+/*════════════ 串口取文件：file ls / file cat ════════════*/
+
+#define SDCARD_FSREQ_NONE 0U
+#define SDCARD_FSREQ_LIST 1U
+#define SDCARD_FSREQ_CAT  2U
+
+static volatile uint8_t s_fsReq;
+static char             s_fsName[13];       /*8.3 文件名 + 收尾 0*/
+
+/**
+  * 功    能：请求列出卡根目录（非阻塞）
+  * 参    数：无
+  * 返 回 值：SDCARD_REQ_*
+  */
+uint8_t SDCard_RequestList(void)
+{
+    if (SDCard_IsReady() == 0U) { return SDCARD_REQ_NOSD; }
+    if (s_fsReq != SDCARD_FSREQ_NONE) { return SDCARD_REQ_BUSY; }
+    s_fsReq = SDCARD_FSREQ_LIST;
+    return SDCARD_REQ_OK;
+}
+
+/**
+  * 功    能：请求把某个文件原样吐到串口（非阻塞）
+  * 参    数：name  8.3 文件名，如 "CM11290.CSV" / "HIST.CSV"
+  * 返 回 值：SDCARD_REQ_*
+  * 补    充：只收 8.3（字母数字下划线点），挡掉 "/" 之类路径字符：
+  *            这不是安全防护，而是 _USE_LFN=0 下带路径的名字本来就打不开，
+  *            提前拒绝能给串口一句明确的 usage 而不是一个 FR_INVALID_NAME
+  */
+uint8_t SDCard_RequestCat(const char *name)
+{
+    uint8_t n = 0U;
+    uint8_t i;
+
+    if (SDCard_IsReady() == 0U) { return SDCARD_REQ_NOSD; }
+    if (s_fsReq != SDCARD_FSREQ_NONE) { return SDCARD_REQ_BUSY; }
+    if (name == NULL) { return SDCARD_REQ_NAME; }
+
+    while ((name[n] != '\0') && (n < 12U))
+    {
+        char c = name[n];
+        if (!(((c >= 'A') && (c <= 'Z')) || ((c >= 'a') && (c <= 'z')) ||
+              ((c >= '0') && (c <= '9')) || (c == '_') || (c == '.')))
+        {
+            return SDCARD_REQ_NAME;
+        }
+        n++;
+    }
+    if ((n == 0U) || (name[n] != '\0')) { return SDCARD_REQ_NAME; }
+
+    for (i = 0U; i <= n; i++) { s_fsName[i] = name[i]; }
+    s_fsReq = SDCARD_FSREQ_CAT;
+    return SDCARD_REQ_OK;
+}
+
+/**
+  * 功    能：执行挂起的文件请求（只由 SdCardTask 调用）
+  * 参    数：无
+  * 返 回 值：无
+  * 补    充：cat 期间把 UART_Printf 静音，只走 UART_WriteRaw 原始字节：
+  *            传感器/CAN 的每秒日志一旦插进流里，导出的 CSV 就废了。
+  *            文件前后各打一行 BEGIN/END 标记，方便从终端录制里裁剪。
+  */
+void SDCard_ServiceRequests(void)
+{
+    static FIL     f;
+    static FILINFO fi;
+    static uint8_t buf[512];
+    DIR      dir;
+    FRESULT  fr;
+    UINT     br;
+    uint32_t total = 0U;
+    uint8_t  req = s_fsReq;
+
+    if (req == SDCARD_FSREQ_NONE) { return; }
+    s_fsReq = SDCARD_FSREQ_NONE;
+
+    if (req == SDCARD_FSREQ_LIST)
+    {
+        fr = f_opendir(&dir, "0:/");
+        if (fr != FR_OK)
+        {
+            UART_Printf("[FILE] opendir fail (%u)\r\n", (unsigned)fr);
+            return;
+        }
+        UART_Printf("[FILE] ---- 0:/ ----\r\n");
+        for (;;)
+        {
+            fr = f_readdir(&dir, &fi);
+            if ((fr != FR_OK) || (fi.fname[0] == '\0')) { break; }
+            if ((fi.fattrib & AM_DIR) != 0U)
+            {
+                UART_Printf("[FILE] %-12s <DIR>\r\n", fi.fname);
+            }
+            else
+            {
+                UART_Printf("[FILE] %-12s %lu\r\n", fi.fname, (unsigned long)fi.fsize);
+            }
+        }
+        (void)f_closedir(&dir);
+        return;
+    }
+
+    fr = f_open(&f, s_fsName, FA_READ);
+    if (fr != FR_OK)
+    {
+        UART_Printf("[FILE] open %s fail (%u)%s\r\n", s_fsName, (unsigned)fr,
+                    (fr == FR_LOCKED) ? " - held open by writer, use 'file hist'" : "");
+        return;
+    }
+
+    UART_Printf("[FILE] BEGIN %s %lu\r\n", s_fsName, (unsigned long)f_size(&f));
+    UART_SetQuiet(1U);
+    for (;;)
+    {
+        uint8_t tries = 0U;
+
+        /*偶发 FR_DISK_ERR 时回退到本块起点重试，最多 3 次（详见 History 里的同款注释）*/
+        do
+        {
+            fr = f_read(&f, buf, (UINT)sizeof(buf), &br);
+            if (fr == FR_OK) { break; }
+            tries++;
+            HAL_Delay(10U);
+            (void)f_lseek(&f, (FSIZE_t)total);
+        } while (tries < 3U);
+
+        if ((fr != FR_OK) || (br == 0U)) { break; }
+        UART_WriteRaw(buf, (uint16_t)br);
+        total += br;
+    }
+    UART_SetQuiet(0U);
+    (void)f_close(&f);
+
+    UART_Printf("[FILE] END %s %lu bytes fr=%u\r\n",
+                s_fsName, (unsigned long)total, (unsigned)fr);
+}
