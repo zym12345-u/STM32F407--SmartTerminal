@@ -12,7 +12,12 @@
  *   三键       (6,196) 96×24，间距 8 → 6/110/214，底边余 20px
  *
  * 行格式与配色（comm_log.h 口径）：TX 深橙 --tx / RX 蓝 --link；
- * 模式词表：AUTO（自动滚）/ HOLD（冻结）；空态 (No data)。
+ * 模式词表：AUTO（自动滚）/ HOLD +N（冻结，N=积压条数）/ 空态 (No data)。
+ *
+ * 交互补充 [2026-11-29]：
+ *   点 tab = 切通道；再点一次当前 tab = 过滤档 ALL → T(只看发) → R(只看收) 循环，
+ *   当前档位显示在状态行（不新增按钮，LVGL 池已用 87%）。
+ *   刷新策略：只在文本/颜色真变化时 set_text（原实现每 500ms 全量刷 8 行 + 状态行）。
  */
 
 #include "cmsis_os2.h"
@@ -23,11 +28,14 @@
 #include <string.h>
 
 static const char *const s_chName[3] = {"CAN", "485", "MQTT"};
+static const char *const s_filterName[3] = {"ALL", "T", "R"};
+
+#define COMM_SHOW   8U                   /*屏上显示行数（308x136 卡内 8x16 等宽）*/
 
 static lv_obj_t *s_commScr;              /*通信页屏对象*/
 static lv_obj_t *s_tab[3];               /*三个通道 tab 按钮*/
-static lv_obj_t *s_lblStat;              /*状态行：通道 速率 drop 模式*/
-static lv_obj_t *s_lblLine[8];           /*日志行缓存 label（SHOW=8）*/
+static lv_obj_t *s_lblStat;              /*状态行：通道 速率 drop 过滤档 模式*/
+static lv_obj_t *s_lblLine[COMM_SHOW];   /*日志行缓存 label*/
 static lv_obj_t *s_btnHold;              /*HOLD/RESUME 同键切换*/
 static uint8_t   s_commCh = 0U;          /*当前通道 0=CAN 1=485 2=MQTT*/
 static uint8_t   s_follow = 1U;          /*1=AUTO 自动滚 0=HOLD 冻结*/
@@ -36,7 +44,53 @@ static uint16_t  s_fpsLastSeq = 0U;      /*1s 速率采样上一次 seq*/
 static uint16_t  s_fpsVal = 0U;          /*最近 1s 入环条数（CAN 满载可上千，不能用 uint8）*/
 static CommLogItem s_snap[COMMLOG_DEPTH]; /*快照缓存：放静态区，别在 GuiTask 栈上开 12×37B */
 
-#define COMM_SHOW   8U                   /*屏上显示行数（308x136 卡内 8x16 等宽）*/
+/*[2026-11-29] 三处"少刷"的状态缓存：
+ * s_filter     每通道各自的方向过滤档（0=ALL 1=只看发 2=只看收），点当前 tab 循环切换
+ * s_lineTxt    每行上次写入的文本，内容没变就不 set_text（LVGL 每次 set 都会重排+重绘）
+ * s_statTxt    状态行上次写入的文本，同理；HOLD 时 +N 在涨，所以它仍会按需刷新 */
+static uint8_t s_filter[COMMLOG_CH_N] = {0U, 0U, 0U};
+static char    s_lineTxt[COMM_SHOW][COMMLOG_LEN];
+static uint8_t s_lineTx[COMM_SHOW];      /*该行上次的颜色编码：0xFF 灰 / 1 发 / 0 收 */
+static uint8_t s_lineShown[COMM_SHOW];   /*该行当前是否可见，重复 add/clear 也是白开销 */
+static char    s_statTxt[56];
+
+/**
+  * 功    能：按"变了才写"的规则更新一行日志
+  * 参    数：i   行号 0~7；txt  NULL=隐藏该行；tx  0xFF=灰字(空态) 1=发 0=收
+  * 返 回 值：无
+  * 补    充：落后于环的刷新里，8 行里有 7 行内容不变，原实现每 500ms 全量 set_text；
+  *            这里用 s_lineTxt/s_lineTx 比对，只在真变化时调 lv_label_set_text
+  */
+static void Comm_SetLine(uint8_t i, const char *txt, uint8_t tx)
+{
+    if (txt == NULL)
+    {
+        if (s_lineShown[i] != 0U)
+        {
+            lv_obj_add_flag(s_lblLine[i], LV_OBJ_FLAG_HIDDEN);
+            s_lineShown[i] = 0U;
+        }
+        return;
+    }
+
+    if (s_lineShown[i] == 0U)
+    {
+        lv_obj_clear_flag(s_lblLine[i], LV_OBJ_FLAG_HIDDEN);
+        s_lineShown[i] = 1U;
+        s_lineTx[i] = 0xFEU;              /*刚显示：强制走"内容变了"分支，补一次文字与颜色*/
+    }
+
+    if ((s_lineTx[i] != tx) || (strncmp(s_lineTxt[i], txt, COMMLOG_LEN) != 0))
+    {
+        lv_label_set_text(s_lblLine[i], txt);
+        lv_obj_set_style_text_color(s_lblLine[i],
+                                    (tx == 0xFFU) ? COLOR_AL_TEXT2 :
+                                    ((tx != 0U) ? COLOR_AL_TX : COLOR_AL_LINK), 0);
+        (void)strncpy(s_lineTxt[i], txt, COMMLOG_LEN - 1U);
+        s_lineTxt[i][COMMLOG_LEN - 1U] = '\0';
+        s_lineTx[i] = tx;
+    }
+}
 
 /**
   * 功    能：把快照内容填到 8 个缓存行 label 上
@@ -46,55 +100,84 @@ static CommLogItem s_snap[COMMLOG_DEPTH]; /*快照缓存：放静态区，别在
   */
 static void Comm_FillLines(uint8_t ch)
 {
-    uint16_t    cnt = CommLog_Snapshot(ch, s_snap);
-    uint16_t    first = (cnt > COMM_SHOW) ? (uint16_t)(cnt - COMM_SHOW) : 0U;
-    uint16_t    n = (uint16_t)(cnt - first);
-    uint8_t     i;
+    uint16_t cnt = CommLog_Snapshot(ch, s_snap);
+    uint16_t pick[COMMLOG_DEPTH];     /*通过过滤的条目下标（24B 栈上，够小）*/
+    uint16_t m = 0U;
+    uint16_t n;
+    uint16_t base;
+    uint16_t k;
+    uint8_t  i;
+    uint8_t  f = s_filter[ch];
+
+    /*[2026-11-29] 必须先按方向过滤挑下标，再取最后 8 条。
+     *反过来"先截最后 8 条再过滤"会在只剩收帧时把发帧挤掉，屏上大片空白*/
+    for (k = 0U; k < cnt; k++)
+    {
+        if ((f == 0U) ||
+            ((f == 1U) && (s_snap[k].tx != 0U)) ||
+            ((f == 2U) && (s_snap[k].tx == 0U)))
+        {
+            pick[m++] = k;
+        }
+    }
+
+    n    = (m > COMM_SHOW) ? COMM_SHOW : m;
+    base = (uint16_t)(m - n);
 
     for (i = 0U; i < COMM_SHOW; i++)
     {
         if (n == 0U)
         {
-            if (i == 0U)
-            {
-                lv_label_set_text(s_lblLine[0], "(No data)");
-                lv_obj_set_style_text_color(s_lblLine[0], COLOR_AL_TEXT2, 0);
-                lv_obj_clear_flag(s_lblLine[0], LV_OBJ_FLAG_HIDDEN);
-            }
-            else
-            {
-                lv_obj_add_flag(s_lblLine[i], LV_OBJ_FLAG_HIDDEN);
-            }
-            continue;
+            /*空态/过滤后无匹配，都在第一行写灰字 (No data) */
+            Comm_SetLine(i, (i == 0U) ? "(No data)" : NULL,
+                         (i == 0U) ? 0xFFU : 0U);
         }
-
-        if (i < n)
+        else if (i < n)
         {
-            lv_label_set_text(s_lblLine[i], s_snap[first + i].text);
-            lv_obj_set_style_text_color(s_lblLine[i],
-                                        (s_snap[first + i].tx != 0U) ? COLOR_AL_TX : COLOR_AL_LINK, 0);
-            lv_obj_clear_flag(s_lblLine[i], LV_OBJ_FLAG_HIDDEN);
+            Comm_SetLine(i, s_snap[pick[base + i]].text, s_snap[pick[base + i]].tx);
         }
         else
         {
-            lv_obj_add_flag(s_lblLine[i], LV_OBJ_FLAG_HIDDEN);
+            Comm_SetLine(i, NULL, 0U);
         }
     }
 }
 
 /**
-  * 功    能：刷新状态行 "CAN 3/s drop:0 AUTO"
+  * 功    能：刷新状态行 "CAN 3/s drop:0 ALL AUTO"
   * 参    数：无
   * 返 回 值：无
+  * 补    充：HOLD 时追加 "+N"（自冻结起积压了多少条，点 RESUME 前先知道要不要看）；
+  *            内容与上次相同就不写 label —— 静止画面下这行原来每 500ms 也重排一次
   */
 static void Comm_RefreshStat(void)
 {
-    char buf[48];
+    char     buf[56];
+    char     mode[16];
+    uint16_t backlog;
 
-    (void)snprintf(buf, sizeof(buf), "%s %u/s drop:%u %s",
+    /*HOLD 期间 s_lastSeq 故意不动，seq 差就是"冻结后攒下的条数"，正好当积压量*/
+    backlog = (uint16_t)(CommLog_Seq(s_commCh) - s_lastSeq);
+    if (s_follow != 0U)
+    {
+        (void)snprintf(mode, sizeof(mode), "AUTO");
+    }
+    else
+    {
+        (void)snprintf(mode, sizeof(mode), "HOLD +%u", (unsigned)backlog);
+    }
+
+    (void)snprintf(buf, sizeof(buf), "%s %u/s drop:%u %s %s",
                    s_chName[s_commCh], (unsigned)s_fpsVal,
-                   (unsigned)CommLog_Dropped(s_commCh), (s_follow != 0U) ? "AUTO" : "HOLD");
-    lv_label_set_text(s_lblStat, buf);
+                   (unsigned)CommLog_Dropped(s_commCh),
+                   s_filterName[s_filter[s_commCh]], mode);
+
+    if (strncmp(s_statTxt, buf, sizeof(s_statTxt)) != 0)
+    {
+        lv_label_set_text(s_lblStat, buf);
+        (void)strncpy(s_statTxt, buf, sizeof(s_statTxt) - 1U);
+        s_statTxt[sizeof(s_statTxt) - 1U] = '\0';
+    }
 }
 
 /**
@@ -141,16 +224,26 @@ static void CommFpsTimerCb(lv_timer_t *timer)
 }
 
 /**
-  * 功    能：通道 tab 点击：切通道并立即重渲染
+  * 功    能：通道 tab 点击：切通道并立即重渲染；再点一次当前通道 = 切换过滤档
   * 参    数：event  LVGL 事件，user_data 存通道号
   * 返 回 值：无
+  * 补    充：[2026-11-29] 过滤档 ALL→T→R→ALL 挂在"重复点当前 tab"上，不新增按钮：
+  *            池子已用 87%，4 个键改 5 个键要多占对象且挤占底部间距。
+  *            当前档位显示在状态行，屏内零中文的前提下比加图标省事
   */
 static void CommTabEventCb(lv_event_t *event)
 {
     uint8_t ch = (uint8_t)(uint32_t)(intptr_t)lv_event_get_user_data(event);
     uint8_t i;
 
-    if (ch == s_commCh) { return; }
+    if (ch == s_commCh)
+    {
+        /*同通道再点：只看发 → 只看收 → 全部 */
+        s_filter[ch] = (uint8_t)((s_filter[ch] + 1U) % COMMLOG_CH_N);
+        Comm_FillLines(ch);
+        Comm_RefreshStat();
+        return;
+    }
     s_commCh  = ch;
     s_lastSeq = CommLog_Seq(ch);            /*切通道以当前 seq 为基准，直接显示*/
     s_fpsLastSeq = s_lastSeq;
