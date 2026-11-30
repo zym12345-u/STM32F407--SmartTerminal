@@ -6,7 +6,8 @@
  * **只允许任务上下文调用**：内部是 taskENTER_CRITICAL，ISR 里要登记请先队列投递，
  * 禁止在中断里直接调 Push*（需要 ISR 版本时另立 FROMISR 接口，不要改这两个的语义）。
  *
- * RAM：3 通道 x 12 条 x 38B ≈ 1.34KB 静态 ZI（[2026-11-27 内存预算内]）。
+ * RAM：CAN 32 + 485 16 + MQTT 12 = 60 条 x 38B ≈ 2.28KB 静态 ZI
+ *      （[2026-11-30 深环扩容]，原 3x12 为 1.34KB，多出 0.9KB 在定档余量内）。
  * 行格式（屏内全 ASCII，等宽 8x16 渲染，单行 <=36 字符 = 288px <= 300px 卡内可用宽）：
  *   CAN : "T351|A401020304050607"   T/R + 3位hex ID + 数据hex（无空格）
  *   485 : "T485|01 03 00 00 00 02"  T485/R485 + 带空格 hex（最多 8 字节）
@@ -17,8 +18,11 @@
 
 #include <stdint.h>
 
-#define COMMLOG_CH_N     3U    /* 通道数：0=CAN 1=485 2=MQTT */
-#define COMMLOG_DEPTH    12U   /* 每通道环形深度（样稿 32/16/12 取最小档，RAM 换取足够历史） */
+#define COMMLOG_CH_N       3U    /* 通道数：0=CAN 1=485 2=MQTT */
+#define COMMLOG_DEPTH_CAN  32U   /* CAN 满载时 12 条只有几毫秒历史，按样稿最大档给 32 */
+#define COMMLOG_DEPTH_485  16U   /* 485 一问一答节奏，16 条够覆盖一次超时重试 */
+#define COMMLOG_DEPTH_MQTT 12U   /* MQTT 是单连接 AT 串行，12 条与样稿一致 */
+#define COMMLOG_DEPTH      COMMLOG_DEPTH_CAN  /* 最大档：调用方按此开快照数组 */
 #define COMMLOG_LEN      37U   /* 单条文本上限（含收尾 0）= 36 字符：
                                 * 36×8px=288px，日志卡可用宽 300px（308 − 左内边距 8），
                                 * 原来 40 允许 39 字符=312px，长 MQTT payload 会顶出卡片 */

@@ -2,8 +2,9 @@
  * 通信日志环形缓冲实现。三通道各自 head/seq/drop，写入方为对应通信任务
  * （CanTask / ModbusTask / WifiMqtt），读取方只有 GuiTask 的通信监视页。
  *
- * 并发口径：Push/Snapshot 都用 taskENTER_CRITICAL 短临界区（只 memcpy 几十字节，
- * us 级）；格式化（snprintf 拼 hex）在临界区外做，不拖长关中断时间。
+ * 并发口径：Push/Snapshot 都用 taskENTER_CRITICAL 短临界区（Push 只 memcpy 一条 38B；
+ * Snapshot 拷整环，CAN 满环 32 条约 1.2KB，仍在几十 us 量级，且只在有新帧时调用）；
+ * 格式化（snprintf 拼 hex）在临界区外做，不拖长关中断时间。
  * 上下文限制：[2026-11-28] 本模块用 taskENTER_CRITICAL，**只允许任务上下文调用**；
  * ISR 里要登记请另走队列投递，禁止在中断里直接调 Push*。
  * 内存口径 [2026-11-27 规约]：纯静态数组，无堆操作。
@@ -19,17 +20,29 @@
 #include "ClockData.h"
 #include "usart.h"
 
-/*单通道环形：seq 累计入环总数（含被挤掉的），head 指向下一个写入槽*/
+/*单通道环形：seq 累计入环总数（含被挤掉的），head 指向下一个写入槽。
+ *[2026-11-30] 深度改为按通道分档（CAN 32 / 485 16 / MQTT 12），条目区不再放进结构体，
+ *由三块定长静态数组各自供应，结构体只记指针与深度（省掉"都按最大档开"的浪费）*/
 typedef struct
 {
-    CommLogItem item[COMMLOG_DEPTH];
-    uint16_t    head;     /*下一个写入槽下标 0~DEPTH-1*/
+    CommLogItem *item;    /*本通道条目区（长度 = depth）*/
+    uint16_t    depth;    /*本通道环形深度，下标一律对 depth 取模*/
+    uint16_t    head;     /*下一个写入槽下标 0~depth-1*/
     uint16_t    seq;      /*累计入环条数（回绕安全：只比差值）*/
     uint16_t    readSeq;  /*GUI 上次整体拷走时的 seq（判"覆盖了未读的"用）*/
     uint16_t    drop;     /*累计被挤掉且没被 GUI 读走的条数*/
 } CommLogRing;
 
-static CommLogRing s_ring[COMMLOG_CH_N];
+static CommLogItem s_itemCan[COMMLOG_DEPTH_CAN];
+static CommLogItem s_item485[COMMLOG_DEPTH_485];
+static CommLogItem s_itemMqtt[COMMLOG_DEPTH_MQTT];
+
+static CommLogRing s_ring[COMMLOG_CH_N] =
+{
+    { s_itemCan,  COMMLOG_DEPTH_CAN,  0U, 0U, 0U, 0U },
+    { s_item485,  COMMLOG_DEPTH_485,  0U, 0U, 0U, 0U },
+    { s_itemMqtt, COMMLOG_DEPTH_MQTT, 0U, 0U, 0U, 0U },
+};
 
 /**
   * 功    能：把已格式化的一行放进指定通道环形（临界区内只做拷贝）
@@ -44,7 +57,7 @@ static void Ring_Put(uint8_t ch, uint8_t tx, const char *text)
     CommLogRing *r = &s_ring[ch];
 
     taskENTER_CRITICAL();
-    if ((uint16_t)(r->seq - r->readSeq) >= COMMLOG_DEPTH)
+    if ((uint16_t)(r->seq - r->readSeq) >= r->depth)
     {
         r->drop++;                              /*挤掉的是未读条目，用户确实漏看了*/
     }
@@ -52,7 +65,7 @@ static void Ring_Put(uint8_t ch, uint8_t tx, const char *text)
     r->item[r->head].tick10 = (uint16_t)((xTaskGetTickCount() * portTICK_PERIOD_MS) / 10U);
     strncpy(r->item[r->head].text, text, COMMLOG_LEN - 1U);
     r->item[r->head].text[COMMLOG_LEN - 1U] = '\0';
-    r->head = (uint16_t)((r->head + 1U) % COMMLOG_DEPTH);
+    r->head = (uint16_t)((r->head + 1U) % r->depth);
     r->seq++;
     taskEXIT_CRITICAL();
 }
@@ -186,11 +199,11 @@ uint16_t CommLog_Snapshot(uint8_t ch, CommLogItem out[COMMLOG_DEPTH])
     r = &s_ring[ch];
 
     taskENTER_CRITICAL();
-    cnt = (r->seq < COMMLOG_DEPTH) ? r->seq : COMMLOG_DEPTH;
-    start = (uint16_t)((r->head + COMMLOG_DEPTH - cnt) % COMMLOG_DEPTH);
+    cnt = (r->seq < r->depth) ? r->seq : r->depth;
+    start = (uint16_t)((r->head + r->depth - cnt) % r->depth);
     for (i = 0U; i < cnt; i++)
     {
-        out[i] = r->item[(uint16_t)((start + i) % COMMLOG_DEPTH)];
+        out[i] = r->item[(uint16_t)((start + i) % r->depth)];
     }
     r->readSeq = r->seq;
     taskEXIT_CRITICAL();
