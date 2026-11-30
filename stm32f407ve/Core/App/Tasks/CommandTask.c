@@ -17,6 +17,8 @@
 #include "main.h"
 #include "usart.h"
 #include "FreeRTOS.h"
+#include "task.h"
+#include "lvgl.h"
 #include "bsp_IWDG.h"
 #include "bsp_OtaCfg.h"
 #include "bsp_MqttCfg.h"
@@ -269,6 +271,31 @@ static void Command_HandleLine(const char *line)
   {
     Wifi_PostAtProbe(line + 3);
     UART_Printf("[CMD] at queued: %s\r\n", line + 3);
+    PowerMgr_Feed();
+    return;
+  }
+
+  /*调试：mem 打印此刻的内存账（FreeRTOS 堆 + LVGL 池），给在线取证留出口。
+   *[MEM] 体检任务只在开机 20s/120s 各打一轮就自删，OTA 下载、命令风暴这些
+   *晚于 120s 的场景没有现场，所以补这条按需查询*/
+  if (strcmp(line, "mem") == 0)
+  {
+    lv_mem_monitor_t mon;
+
+    /*LVGL 不是线程安全的：遍历分配块时不能让 GUI 任务插进来 lv_mem_alloc，
+     *拷结构体进临界区；打印留区外（UART_Printf 要等互斥锁与 DMA）*/
+    taskENTER_CRITICAL();
+    lv_mem_monitor(&mon);
+    taskEXIT_CRITICAL();
+
+    UART_Printf("[MEM] heap: free=%u min_ever=%u total=%u\r\n",
+                (unsigned)xPortGetFreeHeapSize(),
+                (unsigned)xPortGetMinimumEverFreeHeapSize(),
+                (unsigned)configTOTAL_HEAP_SIZE);
+    UART_Printf("[MEM] lvgl: total=%u free=%u used_pct=%u%% big_free=%u frag=%u%%\r\n",
+                (unsigned)mon.total_size, (unsigned)mon.free_size,
+                (unsigned)mon.used_pct, (unsigned)mon.free_biggest_size,
+                (unsigned)mon.frag_pct);
     PowerMgr_Feed();
     return;
   }
