@@ -17,7 +17,15 @@
  * 交互补充 [2026-11-29]：
  *   点 tab = 切通道；再点一次当前 tab = 过滤档 ALL → T(只看发) → R(只看收) 循环，
  *   当前档位显示在状态行（不新增按钮，LVGL 池已用 87%）。
- *   刷新策略：只在文本/颜色真变化时 set_text（原实现每 500ms 全量刷 8 行 + 状态行）。
+ *
+ * 增强包 [2026-11-30]（巡检回信 §四-2）：
+ *   ① 页面全部文本改 lv_label_set_text_static，指向本文件 static 缓冲与字符串常量，
+ *      刷新时不再从 LVGL 池 malloc/free（原 8 行 label 每次 set_text 都重新分配）；
+ *   ② 轮询 500ms → 150ms，切页淡入 250ms → 150ms（DESIGN §6 定档）；
+ *   ③ 行首补年龄列 "%3us "（取自 CommLogItem.tick10），正文截 31 字符，
+ *      整行仍是 36 字符 288px，不顶出卡内 300px 可用宽；
+ *   ④ 只有 seq 变化才重新 Snapshot；年龄列在 150ms tick 里用已有快照重算，
+ *      不重复拷环（临界区只在新帧时进一次）。
  */
 
 #include "cmsis_os2.h"
@@ -31,6 +39,9 @@ static const char *const s_chName[3] = {"CAN", "485", "MQTT"};
 static const char *const s_filterName[3] = {"ALL", "T", "R"};
 
 #define COMM_SHOW   8U                   /*屏上显示行数（308x136 卡内 8x16 等宽）*/
+#define COMM_AGE_W  5U                   /*行首年龄列 "%3us " 占 5 字符 = 40px*/
+#define COMM_BODY_MAX (COMMLOG_LEN - 1U - COMM_AGE_W)  /*正文截 31 字符，整行仍 <=36 字符*/
+#define COMM_LINE_MAX (COMM_AGE_W + COMMLOG_LEN)       /*含收尾 0 的整行缓存（42B）*/
 
 static lv_obj_t *s_commScr;              /*通信页屏对象*/
 static lv_obj_t *s_tab[3];               /*三个通道 tab 按钮*/
@@ -42,20 +53,21 @@ static uint8_t   s_follow = 1U;          /*1=AUTO 自动滚 0=HOLD 冻结*/
 static uint16_t  s_lastSeq = 0U;         /*上次刷新采样 seq（判新帧）*/
 static uint16_t  s_fpsLastSeq = 0U;      /*1s 速率采样上一次 seq*/
 static uint16_t  s_fpsVal = 0U;          /*最近 1s 入环条数（CAN 满载可上千，不能用 uint8）*/
-static CommLogItem s_snap[COMMLOG_DEPTH]; /*快照缓存：放静态区，别在 GuiTask 栈上开 12×37B */
+static CommLogItem s_snap[COMMLOG_DEPTH]; /*快照缓存：放静态区，别在 GuiTask 栈上开整环 */
+static uint16_t  s_snapCnt;              /*s_snap 有效条数（最近一次 Snapshot 的结果）*/
 
 /*[2026-11-29] 三处"少刷"的状态缓存：
  * s_filter     每通道各自的方向过滤档（0=ALL 1=只看发 2=只看收），点当前 tab 循环切换
  * s_lineTxt    每行上次写入的文本，内容没变就不 set_text（LVGL 每次 set 都会重排+重绘）
  * s_statTxt    状态行上次写入的文本，同理；HOLD 时 +N 在涨，所以它仍会按需刷新 */
 static uint8_t s_filter[COMMLOG_CH_N] = {0U, 0U, 0U};
-static char    s_lineTxt[COMM_SHOW][COMMLOG_LEN];
+static char    s_lineTxt[COMM_SHOW][COMM_LINE_MAX];  /*同时也是 label 的静态文本缓冲*/
 static uint8_t s_lineTx[COMM_SHOW];      /*该行上次的颜色编码：0xFF 灰 / 1 发 / 0 收 */
 static uint8_t s_lineShown[COMM_SHOW];   /*该行当前是否可见，重复 add/clear 也是白开销 */
 static char    s_statTxt[56];
 
 /*[2026-11-29] 临时消息层：长按 CLR 导出时在状态行位置显示 "saving.../saved CM11290.CSV"，
- * 到期后自动让位给正常状态行；不新增控件（池子紧），也不打断 500ms 刷新节奏。
+ * 到期后自动让位给正常状态行；不新增控件（池子紧），也不打断 150ms 刷新节奏。
  * s_clrLong 用来吃掉长按抬手后紧跟的 CLICKED —— 否则长按会先导出再清屏。*/
 static uint32_t s_msgUntil;
 static char     s_msg[28];
@@ -75,14 +87,15 @@ static uint8_t Comm_MsgActive(void)
   * 功    能：在状态行位置显示一条临时消息
   * 参    数：msg  文本（ASCII）；holdMs  显示时长 ms
   * 返 回 值：无
-  * 补    充：清空 s_statTxt，让消息过期后状态行一定重写一次（否则会被差量刷新跳过）
+  * 补    充：清空 s_statTxt，让消息过期后状态行一定重写一次（否则会被差量刷新跳过）；
+  *            s_msg 是 static 缓冲，label 用 set_text_static 指过来，消息层零堆分配
   */
 static void Comm_SetMsg(const char *msg, uint32_t holdMs)
 {
     (void)strncpy(s_msg, msg, sizeof(s_msg) - 1U);
     s_msg[sizeof(s_msg) - 1U] = '\0';
     s_msgUntil = lv_tick_get() + holdMs;
-    lv_label_set_text(s_lblStat, s_msg);
+    lv_label_set_text_static(s_lblStat, s_msg);
     s_statTxt[0] = '\0';
 }
 
@@ -90,8 +103,8 @@ static void Comm_SetMsg(const char *msg, uint32_t holdMs)
   * 功    能：按"变了才写"的规则更新一行日志
   * 参    数：i   行号 0~7；txt  NULL=隐藏该行；tx  0xFF=灰字(空态) 1=发 0=收
   * 返 回 值：无
-  * 补    充：落后于环的刷新里，8 行里有 7 行内容不变，原实现每 500ms 全量 set_text；
-  *            这里用 s_lineTxt/s_lineTx 比对，只在真变化时调 lv_label_set_text
+  * 补    充：落地为 lv_label_set_text_static，label 始终指 s_lineTxt[i]，
+  *            先拷文本再刷 label（static 文本是按指针读的，拷完再 set 才显示新值）
   */
 static void Comm_SetLine(uint8_t i, const char *txt, uint8_t tx)
 {
@@ -112,38 +125,54 @@ static void Comm_SetLine(uint8_t i, const char *txt, uint8_t tx)
         s_lineTx[i] = 0xFEU;              /*刚显示：强制走"内容变了"分支，补一次文字与颜色*/
     }
 
-    if ((s_lineTx[i] != tx) || (strncmp(s_lineTxt[i], txt, COMMLOG_LEN) != 0))
+    if ((s_lineTx[i] != tx) || (strncmp(s_lineTxt[i], txt, COMM_LINE_MAX) != 0))
     {
-        lv_label_set_text(s_lblLine[i], txt);
+        (void)strncpy(s_lineTxt[i], txt, COMM_LINE_MAX - 1U);
+        s_lineTxt[i][COMM_LINE_MAX - 1U] = '\0';
+        lv_label_set_text_static(s_lblLine[i], s_lineTxt[i]);
         lv_obj_set_style_text_color(s_lblLine[i],
                                     (tx == 0xFFU) ? COLOR_AL_TEXT2 :
                                     ((tx != 0U) ? COLOR_AL_TX : COLOR_AL_LINK), 0);
-        (void)strncpy(s_lineTxt[i], txt, COMMLOG_LEN - 1U);
-        s_lineTxt[i][COMMLOG_LEN - 1U] = '\0';
         s_lineTx[i] = tx;
     }
 }
 
 /**
-  * 功    能：把快照内容填到 8 个缓存行 label 上
-  * 参    数：ch  通道号（取数用）
+  * 功    能：取一次通道快照（唯一的拷环入口，只在新帧/切页/清屏时调用）
+  * 参    数：ch  通道号
   * 返 回 值：无
-  * 补    充：文本与颜色一起刷；不足 8 行的空位隐藏；空环显 (No data)
+  * 补    充：Snapshot 会推进 readSeq（drop 统计口径见 comm_log.h），所以 150ms 轮的
+  *            年龄重算绝不能顺手再 Snapshot 一次，否则 HOLD 的积压语义会被打乱
   */
-static void Comm_FillLines(uint8_t ch)
+static void Comm_Snapshot(uint8_t ch)
 {
-    uint16_t cnt = CommLog_Snapshot(ch, s_snap);
-    uint16_t pick[COMMLOG_DEPTH];     /*通过过滤的条目下标（24B 栈上，够小）*/
+    s_snapCnt = CommLog_Snapshot(ch, s_snap);
+}
+
+/**
+  * 功    能：按当前快照 + 当前时刻重算并落到 8 行 label 上
+  * 参    数：ch  通道号（只用于取过滤档）
+  * 返 回 值：无
+  * 补    充：行首年龄列每 150ms 重算一次（秒级量化，文本没变时 Comm_SetLine 会跳过）；
+  *            正文截到 31 字符，保证 "  12s " + 正文 = 36 字符 = 288px <= 卡内 300px
+  */
+static void Comm_RenderLines(uint8_t ch)
+{
+    uint16_t pick[COMMLOG_DEPTH];     /*通过过滤的条目下标（64B 栈上，够小）*/
     uint16_t m = 0U;
     uint16_t n;
     uint16_t base;
     uint16_t k;
+    uint16_t now10;
     uint8_t  i;
     uint8_t  f = s_filter[ch];
+    char     disp[COMM_LINE_MAX];
+
+    now10 = (uint16_t)(lv_tick_get() / 10U);   /*与 comm_log 的 tick10 同源（都是 FreeRTOS tick）*/
 
     /*[2026-11-29] 必须先按方向过滤挑下标，再取最后 8 条。
      *反过来"先截最后 8 条再过滤"会在只剩收帧时把发帧挤掉，屏上大片空白*/
-    for (k = 0U; k < cnt; k++)
+    for (k = 0U; k < s_snapCnt; k++)
     {
         if ((f == 0U) ||
             ((f == 1U) && (s_snap[k].tx != 0U)) ||
@@ -166,13 +195,30 @@ static void Comm_FillLines(uint8_t ch)
         }
         else if (i < n)
         {
-            Comm_SetLine(i, s_snap[pick[base + i]].text, s_snap[pick[base + i]].tx);
+            const CommLogItem *it = &s_snap[pick[base + i]];
+            uint32_t ageMs = (uint32_t)(uint16_t)(now10 - it->tick10) * 10U;
+            uint16_t sec   = (ageMs >= 999000U) ? 999U : (uint16_t)(ageMs / 1000U);
+
+            (void)snprintf(disp, sizeof(disp), "%3us %.*s",
+                           (unsigned)sec, (int)COMM_BODY_MAX, it->text);
+            Comm_SetLine(i, disp, it->tx);
         }
         else
         {
             Comm_SetLine(i, NULL, 0U);
         }
     }
+}
+
+/**
+  * 功    能：取新快照并整屏重填（切通道/清屏/RESUME 补刷用）
+  * 参    数：ch  通道号
+  * 返 回 值：无
+  */
+static void Comm_FillLines(uint8_t ch)
+{
+    Comm_Snapshot(ch);
+    Comm_RenderLines(ch);
 }
 
 /**
@@ -212,17 +258,19 @@ static void Comm_RefreshStat(void)
 
     if (strncmp(s_statTxt, buf, sizeof(s_statTxt)) != 0)
     {
-        lv_label_set_text(s_lblStat, buf);
         (void)strncpy(s_statTxt, buf, sizeof(s_statTxt) - 1U);
         s_statTxt[sizeof(s_statTxt) - 1U] = '\0';
+        lv_label_set_text_static(s_lblStat, s_statTxt);
     }
 }
 
 /**
-  * 功    能：500ms 轮询：AUTO 模式下有新帧就重填日志行；HOLD 时只刷状态行
+  * 功    能：150ms 轮询：AUTO 有新帧才重取快照，年龄列每轮重算；HOLD 只刷状态行
   * 参    数：timer  LVGL 定时器句柄，未使用
   * 返 回 值：无
-  * 补    充：常驻定时器，非当前屏直接返回（一次 seq 读，开销可忽略）
+  * 补    充：常驻定时器，非当前屏直接返回（一次 seq 读，开销可忽略）；
+  *            [2026-11-30] 加密到 150ms 后仍然只在 seq 变化时 Snapshot，
+  *            否则每轮拷整环会让 drop 统计永远归零、HOLD 语义失真
   */
 void CommRefreshTimerCb(lv_timer_t *timer)
 {
@@ -254,14 +302,15 @@ void CommRefreshTimerCb(lv_timer_t *timer)
         }
     }
 
-    seq = CommLog_Seq(s_commCh);
-    if (seq != s_lastSeq)
+    if (s_follow != 0U)
     {
-        s_lastSeq = seq;
-        if (s_follow != 0U)
+        seq = CommLog_Seq(s_commCh);
+        if (seq != s_lastSeq)
         {
-            Comm_FillLines(s_commCh);
+            s_lastSeq = seq;
+            Comm_Snapshot(s_commCh);
         }
+        Comm_RenderLines(s_commCh);       /*年龄列按 150ms 走字，无新帧也要重算*/
     }
     Comm_RefreshStat();
 }
@@ -342,13 +391,14 @@ static void CommHoldEventCb(lv_event_t *event)
     (void)event;
 
     s_follow = (s_follow != 0U) ? 0U : 1U;
+    /*键面两个状态都是字符串常量，用 static 文本，切 HOLD 不触发池分配*/
     lbl = lv_obj_get_child(s_btnHold, 0);
-    lv_label_set_text(lbl, (s_follow != 0U) ? "HOLD" : "RESUME");
+    lv_label_set_text_static(lbl, (s_follow != 0U) ? "HOLD" : "RESUME");
 
     if (s_follow != 0U)
     {
         /* 恢复自动跟随：先把攒下的最新 8 行补上，再把采样 seq 对齐到当前值，
-         * 否则下一次 500ms tick 会因 seq 未变而跳过刷新 */
+         * 否则下一次 150ms tick 会因 seq 未变而跳过刷新 */
         Comm_FillLines(s_commCh);
         s_lastSeq = CommLog_Seq(s_commCh);
     }
@@ -361,7 +411,7 @@ static void CommHoldEventCb(lv_event_t *event)
   * 返 回 值：无
   * 补    充：本回调只做"受理 + 显示 saving..."，绝不在这里碰 FatFs：
   *            写一张卡要几十到上百 ms，放在 GUI 线程会直接卡住画面与触摸。
-  *            结果由 500ms 定时器 Poll 回来，成功显示 "saved N CM11290.CSV"。
+  *            结果由 150ms 定时器 Poll 回来，成功显示 "saved N CM11290.CSV"。
   */
 static void CommClrLongEventCb(lv_event_t *event)
 {
@@ -439,7 +489,7 @@ static lv_obj_t *Comm_CreateKey(lv_obj_t *scr, int16_t x, int16_t y,
     lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, NULL);
 
     lbl = lv_label_create(btn);
-    lv_label_set_text(lbl, text);
+    lv_label_set_text_static(lbl, text);        /*调用方传的都是字符串常量*/
     lv_obj_center(lbl);
     return btn;
 }
@@ -475,7 +525,7 @@ void GUI_CreateCommScreen(void)
                             (void *)(uint32_t)i);
 
         lbl = lv_label_create(s_tab[i]);
-        lv_label_set_text(lbl, s_chName[i]);
+        lv_label_set_text_static(lbl, s_chName[i]);     /*常量字符串，零堆*/
         lv_obj_set_style_text_font(lbl, BSP_Font_Ui12(), 0);
         lv_obj_center(lbl);
 
@@ -485,7 +535,7 @@ void GUI_CreateCommScreen(void)
 
     /*状态行*/
     s_lblStat = lv_label_create(s_commScr);
-    lv_label_set_text(s_lblStat, "");
+    lv_label_set_text_static(s_lblStat, s_statTxt);     /*空串 static 缓冲，不占池*/
     lv_obj_set_style_text_color(s_lblStat, COLOR_AL_TEXT2, 0);
     lv_obj_set_style_text_font(s_lblStat, BSP_Font_Ui12(), 0);
     lv_obj_set_pos(s_lblStat, 8, 32);
@@ -501,7 +551,7 @@ void GUI_CreateCommScreen(void)
     for (i = 0U; i < COMM_SHOW; i++)
     {
         s_lblLine[i] = lv_label_create(card);
-        lv_label_set_text(s_lblLine[i], "");
+        lv_label_set_text_static(s_lblLine[i], s_lineTxt[i]);  /*label 指向行缓存，文本零堆*/
         lv_obj_set_style_text_font(s_lblLine[i], BSP_Font_Mono8x16(), 0);
         lv_obj_set_pos(s_lblLine[i], 8, (int16_t)(2 + i * 16));
     }
@@ -518,8 +568,8 @@ void GUI_CreateCommScreen(void)
     Comm_FillLines(s_commCh);
     Comm_RefreshStat();
 
-    /*轮询定时器：500ms 刷行 + 1s 刷速率（常驻，回调里按当前屏过滤）*/
-    (void)lv_timer_create(CommRefreshTimerCb, 500U, NULL);
+    /*轮询定时器：150ms 刷行 + 1s 刷速率（常驻，回调里按当前屏过滤）*/
+    (void)lv_timer_create(CommRefreshTimerCb, 150U, NULL);
     (void)lv_timer_create(CommFpsTimerCb, 1000U, NULL);
 }
 
@@ -532,7 +582,7 @@ void GUI_CreateCommScreen(void)
 static void CommEntryEventCb(lv_event_t *event)
 {
     (void)event;
-    lv_scr_load_anim(s_commScr, LV_SCR_LOAD_ANIM_FADE_ON, 250, 0, false);
+    lv_scr_load_anim(s_commScr, LV_SCR_LOAD_ANIM_FADE_ON, 150, 0, false);
 }
 
 void GUI_CreateCommEntry(lv_obj_t *scr)
@@ -548,7 +598,7 @@ void GUI_CreateCommEntry(lv_obj_t *scr)
     lv_obj_add_event_cb(btn, CommEntryEventCb, LV_EVENT_CLICKED, NULL);
 
     lbl = lv_label_create(btn);
-    lv_label_set_text(lbl, "COMM");
+    lv_label_set_text_static(lbl, "COMM");
     lv_obj_center(lbl);
 }
 
