@@ -108,10 +108,11 @@ const osThreadAttr_t LEDTask_attributes = {
 osThreadId_t CommandTaskHandle;
 const osThreadAttr_t CommandTask_attributes = {
   .name = "CommandTask",
-  /* 1536 字节：栈上要同时放 Command_HandleLine 的解析帧(host[64]+两个配置结构)
-   * 和 Wifi_Post* 里按值投递的 WifiCmd_t(240B)，再加 UART_Printf 的格式化帧。
+  /* 1280 字节：[2026-11-30 实测] 1536 字节下跑完 mqttcfg（host[64]+MqttBrokerCfg_t+
+   * Wifi_PostSetMqttCfg 的 240B 按值投递）后 vTaskList 仍余 216 字，实际峰值只用 168 字；
+   * 降到 1280（320 字）后余 152 字 ≈ 608B，是实测峰值的 2.9 倍，够用。
    * 原来 512 字节时 vTaskList 只剩 79 字余量，发 mqttcfg/otacfg/at 必溢出 */
-  .stack_size = 1536U,
+  .stack_size = 1280U,
   .priority = (osPriority_t) osPriorityHigh1,
 };
 /* Definitions for LEDQueue */
