@@ -46,6 +46,12 @@
 #include <stdio.h>
 #include <string.h>
 
+/*下载失败自动重试次数：只对"链路/数据"类错误生效（CRC、超时、连不上、HTTP 异常、长度不符）。
+ *[2026-11-30 真机] 第一次 OTA 出现过一次随机 CRC 不符——同一个 bin、同一台服务器，
+ *重下就 100% 对；没有自动重试时只能靠人再点一次升级，所以补一次自动重下。
+ *代价：重试要重擦槽 B（4~5s）+ 重下，失败时总耗时多约 45s；成功路径耗时不变。*/
+#define OTA_DL_RETRY_MAX    1U
+
 
 OtaStatus_t g_otaStatus;
 
@@ -236,6 +242,7 @@ uint8_t OTA_DownloadToSlotB(void)
     uint32_t crc  = 0UL;
     uint16_t ver  = 0U;
     uint8_t  err  = OTA_ERR_NONE;
+    uint8_t  retry = 0U;
     uint32_t t0;
 
     g_otaStatus.state         = OTA_ST_ERASE;
@@ -259,27 +266,39 @@ uint8_t OTA_DownloadToSlotB(void)
     {
         err = OTA_ERR_BACKUP;   /*备份失败与擦槽失败分开报，UI 文案不误导*/
     }
-    else if (OtaStore_EraseSlot() == 0U)
-    {
-        err = OTA_ERR_ERASE;
-    }
     else
     {
-        g_otaStatus.state   = OTA_ST_META;
-        g_otaStatus.percent = 20U;
-        err = OtaHttp_FetchMetaRetry(&size, &crc, &ver);
-
-        if (err == OTA_ERR_NONE)
+        /*擦除挪进重试循环：重试时上一轮可能已经写了半包，不在干净槽上重写，
+         *页编程会叠在旧数据上，CRC 必然再错一次，白白多花 40 秒*/
+        for (;;)
         {
-            g_otaStatus.newVer  = ver;
-            g_otaStatus.total   = size;
-            g_otaStatus.state   = OTA_ST_DOWNLOAD;
-            g_otaStatus.percent = 25U;
-            UART_Printf("[OTA] meta: size=%lu crc=0x%08lX ver=%u.%u\r\n",
-                        (unsigned long)size, (unsigned long)crc,
-                        (unsigned)(ver >> 8U), (unsigned)(ver & 0xFFU));
+            g_otaStatus.state   = OTA_ST_ERASE;
+            g_otaStatus.percent = 0U;
+            g_otaStatus.got     = 0UL;
+            g_otaStatus.total   = 0UL;
 
-            err = OtaHttp_FetchImage(size, crc);
+            if (OtaStore_EraseSlot() == 0U)
+            {
+                err = OTA_ERR_ERASE;
+                break;
+            }
+
+            g_otaStatus.state   = OTA_ST_META;
+            g_otaStatus.percent = 20U;
+            err = OtaHttp_FetchMetaRetry(&size, &crc, &ver);
+
+            if (err == OTA_ERR_NONE)
+            {
+                g_otaStatus.newVer  = ver;
+                g_otaStatus.total   = size;
+                g_otaStatus.state   = OTA_ST_DOWNLOAD;
+                g_otaStatus.percent = 25U;
+                UART_Printf("[OTA] meta: size=%lu crc=0x%08lX ver=%u.%u\r\n",
+                            (unsigned long)size, (unsigned long)crc,
+                            (unsigned)(ver >> 8U), (unsigned)(ver & 0xFFU));
+
+                err = OtaHttp_FetchImage(size, crc);
+            }
 
             if (err == OTA_ERR_NONE)
             {
@@ -289,7 +308,26 @@ uint8_t OTA_DownloadToSlotB(void)
                 {
                     err = OTA_ERR_RECORD;
                 }
+                break;      /*成功；槽记录写失败重下也救不了，直接收尾*/
             }
+
+            /*只重试链路/数据类错误。Flash、擦除、备份、记录是本地故障，
+             *重试只会再失败一次，还会多花 45 秒*/
+            if ((retry >= OTA_DL_RETRY_MAX) ||
+                ((err != OTA_ERR_CRC) && (err != OTA_ERR_TIMEOUT) &&
+                 (err != OTA_ERR_CONNECT) && (err != OTA_ERR_HTTP) &&
+                 (err != OTA_ERR_SIZE)))
+            {
+                break;
+            }
+
+            retry++;
+            ESP8266_TcpClose();
+            UART_Printf("[OTA] retry %u/%u after err=%u (%lu ms)\r\n",
+                        (unsigned)retry, (unsigned)OTA_DL_RETRY_MAX, (unsigned)err,
+                        (unsigned long)(HAL_GetTick() - t0));
+            (void)osDelay(1000U);      /*留 1s 让 ESP 连接与服务器缓冲复位*/
+            Watchdog_Heartbeat(WDT_TASK_WIFI);
         }
     }
 
