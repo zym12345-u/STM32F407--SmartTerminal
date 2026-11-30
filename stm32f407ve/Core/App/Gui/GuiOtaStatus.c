@@ -111,7 +111,7 @@ void GuiOta_ShowMsg(const char *txt, uint8_t confirm, const char *okText, uint8_
 
   mask = lv_obj_create(lv_layer_top());
   lv_obj_remove_style_all(mask);
-  lv_obj_set_style_bg_color(mask, lv_color_black(), 0);
+  lv_obj_set_style_bg_color(mask, COLOR_AL_TEXT, 0);   /*遮罩用主文字色 50% 叠，仍走 token*/
   lv_obj_set_style_bg_opa(mask, LV_OPA_50, 0);
   lv_obj_set_size(mask, 320, 240);
   lv_obj_clear_flag(mask, LV_OBJ_FLAG_SCROLLABLE);

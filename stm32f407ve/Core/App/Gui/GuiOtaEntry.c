@@ -65,9 +65,9 @@ void GUI_RefreshMainOtaEntry(void)
       lv_obj_set_style_border_color(s_btnMainOta,
                                     (hi != 0U) ? COLOR_AL_BLUE : COLOR_AL_HAIRLINE, 0);
       lv_obj_set_style_shadow_color(s_btnMainOta,
-                                    (hi != 0U) ? COLOR_AL_BLUE : lv_color_black(), 0);
+                                    (hi != 0U) ? COLOR_AL_BLUE : COLOR_AL_TEXT, 0);
       lv_obj_set_style_text_color(s_lblMainOta,
-                                  (hi != 0U) ? lv_color_hex(0xffffff) : COLOR_AL_TEXT, 0);
+                                  (hi != 0U) ? COLOR_AL_CARD : COLOR_AL_TEXT, 0);
     }
   }
 }
