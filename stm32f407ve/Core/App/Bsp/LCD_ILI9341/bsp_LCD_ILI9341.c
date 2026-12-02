@@ -41,9 +41,65 @@
 #include <stdio.h>                  // printf 打印屏 ID
 
 
-/*背光控制*/
-#define LCD_BL_ON    LCD_BL_GPIO-> BSRR = LCD_BL_PIN;       // 点亮背光，引脚输出高电平
-#define LCD_BL_OFF   LCD_BL_GPIO-> BSRR = LCD_BL_PIN << 16; // 关闭背光，引脚输出低电平
+/*背光改成 PWM 调光：PA15 复用为 TIM2_CH1（AF1）。
+ *原来只有开/关两个状态，息屏只能一下全黑；3.2 寸屏背光 60~120mA，
+ *是整板电流最大头，能调亮就能先降亮再关，也方便演示功耗差异。*/
+static uint8_t s_blPercent = 100U;          /*当前背光占空比 0~100*/
+
+/**
+  * 功    能：把 PA15 配成 TIM2_CH1 输出 20kHz PWM（背光调光）
+  * 参    数：无
+  * 返 回 值：无
+  * 补    充：APB1 定时器时钟 84MHz，PSC=41 → 2MHz，ARR=99 → 20kHz；
+  *            频率取 20kHz 是为了避开人耳可闻的啸叫，也不会看出闪烁
+  */
+static void LCD_BacklightPwmInit(void)
+{
+    GPIO_InitTypeDef gpio = {0};
+
+    __HAL_RCC_TIM2_CLK_ENABLE();
+
+    gpio.Pin       = LCD_BL_PIN;
+    gpio.Mode      = GPIO_MODE_AF_PP;
+    gpio.Pull      = GPIO_NOPULL;
+    gpio.Speed     = GPIO_SPEED_FREQ_LOW;
+    gpio.Alternate = GPIO_AF1_TIM2;
+    HAL_GPIO_Init(LCD_BL_GPIO, &gpio);
+
+    TIM2->PSC   = 41U;
+    TIM2->ARR   = 99U;
+    TIM2->CCR1  = 0U;
+    TIM2->CCMR1 = (6UL << 4) | (1UL << 3);  /*PWM1 模式 + 输出比较预装载*/
+    TIM2->CCER  = 1UL;                       /*CC1 输出使能，高有效*/
+    TIM2->EGR   = 1UL;                       /*立即装载 PSC/ARR*/
+    TIM2->CR1   = 1UL;                       /*开计数器*/
+}
+
+/**
+  * 功    能：设置背光亮度
+  * 参    数：percent  0~100，超范围按 100 处理
+  * 返 回 值：无
+  * 补    充：ARR=99，CCR=100 时恒为高电平，正好是 100% 占空比；0 即完全熄灭
+  */
+void LCD_BacklightSet(uint8_t percent)
+{
+    if (percent > 100U)
+    {
+        percent = 100U;
+    }
+    s_blPercent = percent;
+    TIM2->CCR1  = (uint32_t)percent;
+}
+
+/**
+  * 功    能：读当前背光亮度设定值
+  * 参    数：无
+  * 返 回 值：0~100
+  */
+uint8_t LCD_BacklightGet(void)
+{
+    return s_blPercent;
+}
 
 
 static void setCursor(uint16_t Xpos, uint16_t Ypos);        // 设置光标位置
@@ -131,12 +187,8 @@ void LCD_Init(void)
     __HAL_RCC_GPIOC_CLK_ENABLE();
     __HAL_RCC_GPIOD_CLK_ENABLE();
     __HAL_RCC_GPIOE_CLK_ENABLE();
-    /*背光：推挽输出，默认低电平(灭)*/
-    GPIO_InitStruct.Pin   = LCD_BL_PIN;
-    GPIO_InitStruct.Mode  = GPIO_MODE_OUTPUT_PP;             // 推挽输出
-    GPIO_InitStruct.Pull  = GPIO_PULLUP;                     // 上拉
-    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;       // 高速
-    HAL_GPIO_Init(LCD_BL_GPIO, &GPIO_InitStruct);
+    /*背光：PA15 由 TIM2_CH1 输出 PWM，默认 0% (灭)，LCD 初始化末尾再点亮*/
+    LCD_BacklightPwmInit();
     /*GPIOD：D0~D3、D13~D15 与 WR/RD 走 FSMC*/
     GPIO_InitStruct.Pin = GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_4 | GPIO_PIN_5 | GPIO_PIN_7 | GPIO_PIN_8 | GPIO_PIN_9 | GPIO_PIN_10 | GPIO_PIN_11 | GPIO_PIN_14 | GPIO_PIN_15;
     GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
@@ -361,7 +413,7 @@ void LCD_Init(void)
 
     LCD_SetDir(0);        // 默认竖屏，内部按 0x36 重设扫描方向并交换宽高
     LCD_Fill(0, 0, xLCD.width, xLCD.height, BLACK);   // 清屏；结束坐标传 width/height，比实际多覆盖 1 行 1 列
-    LCD_BL_ON;            // 先清屏再开背光，避免上电看到随机 GRAM 内容
+    LCD_BacklightSet(100U);   // 先清屏再开背光，避免上电看到随机 GRAM 内容
     xLCD.FlagInit = 1;    // 置初始化完成标志，供 LCD_String 检查
 
     /*配置 DMA2 Stream5，用于整区刷屏*/
@@ -509,7 +561,7 @@ void LCD_Fill(uint16_t startX, uint16_t startY, uint16_t endX, uint16_t endY, ui
 void LCD_DisplayOn(void)
 {
     LCD->LCD_REG = 0X29;                // 0x29 开显示
-    LCD_BL_GPIO->BSRR |= LCD_BL_PIN;    // 打开背光
+    LCD_BacklightSet(100U);             // 背光回到 100%
 }
 
 
@@ -522,7 +574,7 @@ void LCD_DisplayOn(void)
 void LCD_DisplayOff(void)
 {
     LCD->LCD_REG = 0X28;                                // 0x28 关显示
-    LCD_BL_GPIO->BSRR |= (uint32_t)LCD_BL_PIN << 16;    // 关闭背光
+    LCD_BacklightSet(0U);                               // 背光 0%（不是 GPIO 拉低，而是 PWM 占空比 0）
 }
 
 

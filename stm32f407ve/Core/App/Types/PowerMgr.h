@@ -9,7 +9,9 @@
 /*只关背光(PA15)不睡 ILI9341，唤醒无需重绘，LVGL 对象树保持完整*/
 
 /*息屏超时，单位 ms，建议 1000~600000，只读，Process 用作判据*/
-#define POWERMGR_SLEEP_TIMEOUT_MS    30000U   /*30 秒，可调*/
+#define POWERMGR_DIM_TIMEOUT_MS      30000U   /*30 秒无操作 → 降到低亮度*/
+#define POWERMGR_OFF_TIMEOUT_MS      60000U   /*60 秒无操作 → 关背光息屏*/
+#define POWERMGR_DIM_PERCENT           20U    /*低亮度档，背光是整板电流大头*/
 
 /*息屏期间 GUI 轮询周期，单位 ms，只读；放慢到 50ms 减少唤醒，触摸响应仍 <50ms*/
 #define POWERMGR_SLEEP_POLL_MS        50U

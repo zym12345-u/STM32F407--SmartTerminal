@@ -31,6 +31,8 @@
 #include "comm_log.h"
 #include "bsp_SDCard.h"
 #include "bsp_History.h"
+#include "bsp_Power.h"
+#include "bsp_LCD_ILI9341.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -296,6 +298,36 @@ static void Command_HandleLine(const char *line)
                 (unsigned)mon.total_size, (unsigned)mon.free_size,
                 (unsigned)mon.used_pct, (unsigned)mon.free_biggest_size,
                 (unsigned)mon.frag_pct);
+    PowerMgr_Feed();
+    return;
+  }
+
+  /*调试：pwr 打印供电/背光/息屏状态；pwr bl <0~100> 直接调背光，
+   *用来对比不同亮度下的整板电流（配合 USB 电流表或后续 INA219）*/
+  if ((strncmp(line, "pwr", 3U) == 0U) && ((line[3] == '\0') || (line[3] == ' ')))
+  {
+    const char *arg = (line[3] == ' ') ? &line[4] : "";
+
+    if (strncmp(arg, "bl ", 3U) == 0)
+    {
+      int v = -1;
+
+      if ((sscanf(&arg[3], "%d", &v) == 1) && (v >= 0) && (v <= 100))
+      {
+        LCD_BacklightSet((uint8_t)v);
+        UART_Printf("[PWR] backlight=%d%%\r\n", v);
+      }
+      else
+      {
+        UART_Printf("[PWR] usage: pwr bl 0~100\r\n");
+      }
+      return;      /*调亮度不重置息屏计时，否则连续调参永远不息屏*/
+    }
+
+    UART_Printf("[PWR] vdd=%umV bl=%u%% sleep=%u up=%lus\r\n",
+                (unsigned)Power_ReadVddMv(), (unsigned)LCD_BacklightGet(),
+                (unsigned)PowerMgr_IsSleeping(),
+                (unsigned long)(HAL_GetTick() / 1000UL));
     PowerMgr_Feed();
     return;
   }

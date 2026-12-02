@@ -82,8 +82,10 @@ void LCD_Fill(uint16_t startX, uint16_t startY, uint16_t endX, uint16_t endY, ui
 void LCD_String(uint16_t x, uint16_t y, char *pFont, uint8_t size, uint32_t fColor, uint32_t bColor);      // 显示 ASCII 字符串，size=12/16/24/32
 
 // 控制类
-void LCD_DisplayOn(void);                                                                                  // 开显示 + 开背光
-void LCD_DisplayOff(void);                                                                                 // 关显示 + 关背光
+void LCD_DisplayOn(void);                                                                                  // 开显示 + 背光 100%
+void LCD_DisplayOff(void);                                                                                 // 关显示 + 背光 0%
+void LCD_BacklightSet(uint8_t percent);                                                                    // 背光亮度 0~100（PA15/TIM2_CH1 PWM 20kHz）
+uint8_t LCD_BacklightGet(void);                                                                            // 当前背光亮度设定值 0~100
 uint16_t LCD_GetWidth(void);                                                                               // 当前方向下的宽度(像素)
 uint16_t LCD_GetHeight(void);                                                                              // 当前方向下的高度(像素)
 uint8_t  LCD_GetDir(void);                                                                                 // 0=竖屏 1=横屏
