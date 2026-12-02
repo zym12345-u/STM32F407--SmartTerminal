@@ -324,10 +324,22 @@ static void Command_HandleLine(const char *line)
       return;      /*调亮度不重置息屏计时，否则连续调参永远不息屏*/
     }
 
-    UART_Printf("[PWR] vdd=%umV bl=%u%% sleep=%u up=%lus\r\n",
-                (unsigned)Power_ReadVddMv(), (unsigned)LCD_BacklightGet(),
-                (unsigned)PowerMgr_IsSleeping(),
-                (unsigned long)(HAL_GetTick() / 1000UL));
+    {
+      uint16_t mv  = Power_ReadVddMv();
+      uint8_t  bl  = LCD_BacklightGet();
+      uint16_t ma  = Power_EstimateMa(bl, Wifi_IsConnected(), SDCard_IsReady());
+      uint32_t mw  = (3300UL * (uint32_t)ma) / 1000UL;
+      /*4S 2Ah 锂电 = 29.6Wh，按 90% 降压效率折 26.64Wh；用 0.1h 单位算，避免浮点*/
+      uint32_t run = (mw == 0UL) ? 0UL : (266400UL / mw);
+
+      UART_Printf("[PWR] vdd=%umV bl=%u%% sleep=%u up=%lus\r\n",
+                  (unsigned)mv, (unsigned)bl,
+                  (unsigned)PowerMgr_IsSleeping(),
+                  (unsigned long)(HAL_GetTick() / 1000UL));
+      UART_Printf("[PWR] est=%umA@3V3 %lumW run=~%lu.%luh (4S2Ah/90%%)\r\n",
+                  (unsigned)ma, (unsigned long)mw,
+                  (unsigned long)(run / 10UL), (unsigned long)(run % 10UL));
+    }
     PowerMgr_Feed();
     return;
   }

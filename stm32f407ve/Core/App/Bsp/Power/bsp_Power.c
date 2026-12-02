@@ -87,3 +87,33 @@ uint16_t Power_ReadVddMv(void)
     cal = (uint32_t)(*VREFINT_CAL_ADDR);
     return (uint16_t)((3300UL * cal) / raw);
 }
+
+/**
+  * 功    能：按背光/联网/存储状态估算 3V3 侧平均电流
+  * 参    数：见头文件
+  * 返 回 值：估算电流 mA
+  * 补    充：系数集中在头文件 PWR_MA_*，改一个数就能重算全套预算
+  */
+uint16_t Power_EstimateMa(uint8_t blPercent, uint8_t wifiLinked, uint8_t sdReady)
+{
+    uint32_t ma;
+
+    if (blPercent > 100U)
+    {
+        blPercent = 100U;
+    }
+
+    ma = (uint32_t)PWR_MA_MCU + PWR_MA_LCD + PWR_MA_TRANSCEIVER + PWR_MA_MISC;
+    ma += ((uint32_t)PWR_MA_BL_FULL * (uint32_t)blPercent) / 100UL;
+
+    if (wifiLinked != 0U)
+    {
+        ma += PWR_MA_WIFI;
+    }
+    if (sdReady != 0U)
+    {
+        ma += PWR_MA_SD;
+    }
+
+    return (uint16_t)ma;
+}
