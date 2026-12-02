@@ -95,10 +95,16 @@ void PowerMgr_Init(void)
   * 功    能：喂一次「有人在操作」的信号：按键、触摸、命令都该调它，把息屏倒计时重置
   * 参    数：无
   * 返 回 值：无
-  * 补    充：降亮期间收到活动要顺手恢复到全亮，否则用户会以为屏坏了
+  * 补    充：[2026-12-02] 息屏中收到活动要顺手点亮（和 KeyTask 里调 Wakeup 等价），
+  *            否则串口发命令时屏一直是黑的；降亮档同理恢复到全亮
   */
 void PowerMgr_Feed(void)
 {
+    if (s_sleeping != 0U)
+    {
+        exit_sleep();
+        return;
+    }
     s_lastActiveTick = xTaskGetTickCount();
     restore_bright();
 }

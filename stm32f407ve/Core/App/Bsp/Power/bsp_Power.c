@@ -24,11 +24,13 @@ uint8_t Power_Init(void)
 {
     volatile uint32_t i;
 
+    /*先开 ADC1 时钟：ADC->CCR 是 ADC 公共寄存器，时钟没开时写入会被丢掉
+     *（第一版就是先写 CCR 后开时钟，导致 TSVREFE 没生效，VDD 读成 41V）*/
+    __HAL_RCC_ADC1_CLK_ENABLE();
+
     /*ADC 时钟：APB2 84MHz / 4 = 21MHz（上限 36MHz）*/
     ADC->CCR = (ADC->CCR & ~ADC_CCR_ADCPRE) | ADC_CCR_ADCPRE_0;
     ADC->CCR |= ADC_CCR_TSVREFE;            /*打开内部参考与温度传感器供电*/
-
-    __HAL_RCC_ADC1_CLK_ENABLE();
 
     ADC1->CR1 = 0U;                          /*12 位、单次转换*/
     ADC1->CR2 = 0U;
@@ -55,20 +57,28 @@ uint8_t Power_Init(void)
   */
 uint16_t Power_ReadVddMv(void)
 {
-    uint32_t raw;
+    uint32_t raw = 0U;
+    uint32_t sum = 0U;
     uint32_t cal;
+    uint8_t  i;
 
     if (s_ready == 0U)
     {
         return 0U;
     }
 
-    ADC1->CR2 |= ADC_CR2_SWSTART;
-    while ((ADC1->SR & ADC_SR_EOC) == 0U)
+    /*连采 8 次取和：单次读数有 ±3 码抖动，直接换算会让 pwr 显示的 mV 乱跳*/
+    for (i = 0U; i < 8U; i++)
     {
+        ADC1->CR2 |= ADC_CR2_SWSTART;
+        while ((ADC1->SR & ADC_SR_EOC) == 0U)
+        {
+        }
+        raw = ADC1->DR & 0x0FFFU;
+        sum += raw;
     }
-    raw = ADC1->DR & 0x0FFFU;
 
+    raw = sum / 8U;
     if (raw == 0U)
     {
         return 0U;
