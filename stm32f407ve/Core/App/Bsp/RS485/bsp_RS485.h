@@ -13,7 +13,17 @@
 /*手动方向开关：本板硬件自动方向，默认关闭；若换批次后发送完总线被拉死，打开此宏并在 .c 补 DE 引脚*/
 #define RS485_MANUAL_DE         0       /* 0 = 硬件自动方向(本板默认); 1 = 手动 DE，引脚见 .c */
 
-#define RS485_BAUDRATE          9600U   /* 单位 bit/s，与常见 Modbus 从站出厂值一致，可按主站调整 */
+/*RS485 角色开关：0=Modbus 从站(默认)，1=F407 做 BMS RS485 主站。
+  只改一个宏，避免 ModbusTask 和 BmsMasterTask 同时抢 USART3。*/
+#ifndef BMS_SOURCE_RS485
+#define BMS_SOURCE_RS485        1
+#endif
+
+#if BMS_SOURCE_RS485
+#define RS485_BAUDRATE          115200U /* BMS 板固定 115200-8-N-1 */
+#else
+#define RS485_BAUDRATE          9600U   /* 单位 bit/s，与常见 Modbus 从站出厂值一致 */
+#endif
 
 /*Modbus 一帧最长 256 字节*/
 #define RS485_RX_BUF_SIZE       256U    /* 单位 byte；实际可缓存 255，留 1 字节用于区分空/满 */

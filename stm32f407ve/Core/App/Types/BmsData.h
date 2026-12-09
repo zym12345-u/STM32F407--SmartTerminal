@@ -7,7 +7,7 @@
 
 #include <stdint.h>
 
-#define BMS_CELL_MAX        4U      /* 当前仿真 4 串，后续可扩到 16 */
+#define BMS_CELL_MAX        5U      /* 实际 BMS 为 5 串（SLMC607），仿真也按 5 串 */
 #define BMS_TEMP_MAX        2U
 
 /* BMS 状态，GUI/Modbus 上报用 */

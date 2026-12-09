@@ -50,10 +50,15 @@
 /* USER CODE BEGIN Includes */
 #include "LEDType.h"          /*队列元素类型 LEDMessage*/
 #include "usart.h"
+#include "bsp_RS485.h"          /*BMS_SOURCE_RS485：0=Modbus 从站，1=BMS RS485 主站*/
 extern void GuiTask_Create(void);      /*LVGL GUI 任务*/
 extern void SensorTask_Create(void);   /*BH1750 + DHT11 采集*/
 extern void WifiTask_Create(void);     /*ESP8266 SNTP 对时*/
+#if BMS_SOURCE_RS485
+extern void BmsMasterTask_Create(void); /*RS485 BMS 主站*/
+#else
 extern void ModbusTask_Create(void);    /*RS485 Modbus RTU 从站*/
+#endif
 extern void CanTask_Create(void);       /*CAN1 500Kbps 收发*/
 extern void MonitorTask_Create(void);   /*心跳监控 + IWDG 喂狗*/
 extern void SDCardTask_Create(void);    /*TF 卡延后初始化*/
@@ -209,11 +214,17 @@ void MX_FREERTOS_Init(void) {
   GuiTask_Create();       /*LVGL GUI*/
   SensorTask_Create();   /*BH1750 + DHT11*/
   WifiTask_Create();      /*ESP8266 网络对时*/
+#if BMS_SOURCE_RS485
+  BmsMasterTask_Create(); /*RS485 BMS 主站：轮询 SLMC607*/
+#else
   ModbusTask_Create();    /*RS485 Modbus 从站*/
+#endif
   CanTask_Create();       /*CAN1 报文收发*/
   MonitorTask_Create();   /*心跳检测 + IWDG 喂狗*/
   SDCardTask_Create();    /*TF 卡延后初始化，低优先级，不挡 GUI*/
+#if !BMS_SOURCE_RS485
   BmsSim_Init();          /*虚拟 AFE：200ms 更新 BMS 数据，不额外占任务栈*/
+#endif
   (void)Power_Init();     /*VREFINT 反推 VDD：pwr 命令与功耗预算的数据源*/
   /* 每 5s 打印任务栈水位和 CPU 占比（STATS_TASK_ENABLE=1 时才建） */
 #if STATS_TASK_ENABLE

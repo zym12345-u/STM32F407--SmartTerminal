@@ -75,9 +75,10 @@ static void Command_HandleBms(const char *arg)
     UART_Printf("[BMS] pack=%umV cur=%ldmA soc=%u%% state=%u pf=0x%04X\r\n",
                 (unsigned)d.packMv, (long)d.currentMa, (unsigned)d.soc,
                 (unsigned)d.state, (unsigned)d.protectFlags);
-    UART_Printf("[BMS] cell: %u %u %u %u mV, max=%u min=%u dV=%u\r\n",
+    UART_Printf("[BMS] cell: %u %u %u %u %u mV, max=%u min=%u dV=%u\r\n",
                 (unsigned)d.cellMv[0], (unsigned)d.cellMv[1],
                 (unsigned)d.cellMv[2], (unsigned)d.cellMv[3],
+                (unsigned)d.cellMv[4],
                 (unsigned)d.maxCellMv, (unsigned)d.minCellMv, (unsigned)d.deltaMv);
     UART_Printf("[BMS] temp=%d,%d Cx10 chg=%u dsg=%u bal=0x%02X\r\n",
                 (int)d.tempC10[0], (int)d.tempC10[1],
@@ -93,7 +94,7 @@ static void Command_HandleBms(const char *arg)
     }
     else
     {
-      UART_Printf("[CMD] usage: bms cell <1-4> <2500-4500>\r\n");
+      UART_Printf("[CMD] usage: bms cell <1-5> <2500-4500>\r\n");
     }
     return;
   }
