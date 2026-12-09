@@ -34,6 +34,7 @@
 #include "usart.h"
 #include "bsp_IWDG.h"
 #include "BmsData.h"
+#include "comm_log.h"        /*485 通道登记：诊断页的链路健康与原始帧都靠它*/
 
 #define BMS_REQ_LEN          6U
 #define BMS_RESP_LEN         51U     /* 4 字节头 + 46 字节数据 + 1 字节校验 */
@@ -147,14 +148,14 @@ static void BmsMaster_Publish(const uint16_t *cells, uint16_t packMv, int16_t cu
 static void BmsMaster_PrintFrame(const uint8_t *frame, uint16_t len)
 {
     const uint8_t *d;
-    uint16_t cellMv[BMS_FRAME_CELLS];
-    uint16_t packMv;
-    uint16_t tempRaw;
-    int16_t  tempC10;
-    int16_t  currentRaw;
-    int16_t  currentMa;
-    uint16_t soc10;
-    uint32_t balance;
+    uint16_t cellMv[BMS_FRAME_CELLS];  // 5 节单体电压，单位 mV，来自帧数据区 [0..9]
+    uint16_t packMv;                   // 总压，单位 mV，数据区 [30..31]
+    uint16_t tempRaw;                  // 温度原始值，数据区 [32..33]
+    int16_t  tempC10;                  // 换算后温度，单位 0.1℃（不是 ℃！打印时要除以 10）
+    int16_t  currentRaw;               // 电流原始值，有符号，数据区 [38..39]
+    int16_t  currentMa;                // 换算后电流，单位 mA，正=放电（本项目口径）
+    uint16_t soc10;                    // SOC 原始值，单位 0.1%，数据区 [40..41]
+    uint32_t balance;                  // 均衡位图，bit0=第 1 节，数据区 [42..45]
     uint16_t i;
 
     if ((len < BMS_RESP_LEN) ||
@@ -175,19 +176,19 @@ static void BmsMaster_PrintFrame(const uint8_t *frame, uint16_t len)
 
     for (i = 0U; i < BMS_FRAME_CELLS; i++)
     {
-        cellMv[i] = (uint16_t)(((uint16_t)d[i * 2U] << 8) | d[i * 2U + 1U]);
+        cellMv[i] = (uint16_t)(((uint16_t)d[i * 2U] << 8) | d[i * 2U + 1U]);  // 大端：高字节在前
     }
     packMv = (uint16_t)(((uint16_t)d[30] << 8) | d[31]);
 
     tempRaw = (uint16_t)(((uint16_t)d[32] << 8) | d[33]);
-    tempC10 = (int16_t)((tempRaw & 0x8000U) ? -(int16_t)(tempRaw & 0x7FFFU) : (int16_t)tempRaw);
+    tempC10 = (int16_t)((tempRaw & 0x8000U) ? -(int16_t)(tempRaw & 0x7FFFU) : (int16_t)tempRaw);  // bit15=符号位
 
     currentRaw = (int16_t)(((uint16_t)d[38] << 8) | d[39]);
-    currentMa  = (int16_t)(currentRaw * 10);      /* BMS 单位 0.01A -> mA */
+    currentMa  = (int16_t)(currentRaw * 10);  // BMS 单位是 0.01A，本项目用 mA，所以 ×10
 
     soc10   = (uint16_t)(((uint16_t)d[40] << 8) | d[41]);
     balance = ((uint32_t)d[42] << 24) | ((uint32_t)d[43] << 16) |
-              ((uint32_t)d[44] << 8)  |  (uint32_t)d[45];
+              ((uint32_t)d[44] << 8)  |  (uint32_t)d[45];  // 4 字节大端拼成位图
 
     UART_Printf("[BMS] c1=%u c2=%u c3=%u c4=%u c5=%u pack=%u mV\r\n",
                 (unsigned)cellMv[0], (unsigned)cellMv[1], (unsigned)cellMv[2],
@@ -237,6 +238,7 @@ static void StartBmsMasterTask(void *argument)
         uint8_t  printNow = (printDiv == 0U) ? 1U : 0U;
 
         RS485_Send(s_bmsReq, BMS_REQ_LEN);
+        CommLog_PushHex(1U, s_bmsReq, BMS_REQ_LEN);   /*发方向入环：诊断页 485 tab 有帧可看*/
 
         if (xTaskNotifyWait(0U, 0U, NULL, pdMS_TO_TICKS(150U)) == pdTRUE)
         {
@@ -247,6 +249,9 @@ static void StartBmsMasterTask(void *argument)
                 {
                     (void)RS485_ReadByte(&s_bmsFrame[i]);
                 }
+                /*收方向入环：CommLog_RxSeq 靠它统计"有没有回包"，拔线时诊断页
+                 *会看到 rx 0/s + idle 递增，而不是像只看总流量那样一直是 1/s*/
+                CommLog_PushHex(0U, s_bmsFrame, cnt);
                 if (printNow != 0U)
                 {
                     BmsMaster_PrintFrame(s_bmsFrame, cnt);
