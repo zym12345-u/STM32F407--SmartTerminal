@@ -144,19 +144,6 @@ static void StartSdCardTask(void *argument)
     if (ret == SDCARD_OK)
     {
         SdCard_RwTest();
-
-        /*日志落盘：队列就绪后，UART_Printf 的内容会同步写进 0:/LOG.TXT*/
-        if (LogFile_Init() == LOGFILE_OK)
-        {
-            UART_Printf("[LOG] file logging started\r\n");
-        }
-        else
-        {
-            UART_Printf("[LOG] open log file failed\r\n");
-        }
-
-        /*历史数据 CSV：10s 一行，与日志共用本任务，互不抢占*/
-        (void)History_Init();
     }
     else
     {
@@ -166,6 +153,21 @@ static void StartSdCardTask(void *argument)
                     (unsigned long)hsd.Init.ClockDiv);
         SdCard_Diag();
     }
+
+    /* 即使 SD 初始化失败也要初始化 LOG/HIST：
+     * 它们检测到 SDCard_IsReady()==0 会绑定 Null sink，
+     * 让业务继续运行并明确打印“数据被丢弃”，而不是静默失效。*/
+    if (LogFile_Init() == LOGFILE_OK)
+    {
+        UART_Printf("[LOG] file logging started\r\n");
+    }
+    else
+    {
+        UART_Printf("[LOG] open log file failed\r\n");
+    }
+
+    /*历史数据 CSV：10s 一行，与日志共用本任务，互不抢占*/
+    (void)History_Init();
 
     for (;;)
     {

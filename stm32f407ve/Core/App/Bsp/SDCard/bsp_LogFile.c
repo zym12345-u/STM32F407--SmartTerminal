@@ -14,7 +14,9 @@
 #include "bsp_LogFile.h"
 
 #include "ff.h"
-#include "bsp_SDCard.h"   /*SDCard_RetryMount，LogFile_Init 打开失败重试时用*/
+#include "StorSink_Sd.h"   /*SD 记录后端：FIL/打开状态收进适配器实例*/
+#include "StorSink_Null.h" /*无卡降级：黑洞后端，数据丢弃但状态明确*/
+#include "bsp_SDCard.h"    /*SDCard_RetryMount / SDCard_IsReady*/
 #include "cmsis_os2.h"
 #include "usart.h"     /*UART_Printf，用于把日志回传到串口*/
 #include <string.h>
@@ -33,12 +35,50 @@ typedef struct
 } LogItem_t;
 
 static osMessageQueueId_t s_queue;
-static FIL      s_file;
+static StorSinkSd_t s_sd;              /*SD 记录后端实例；FIL 随实例常驻，不能放栈*/
+static StorSinkNull_t s_null;          /*无卡降级实例；只计数，不缓存*/
+static uint8_t  s_nullActive;          /*1 = 当前绑定的是黑洞后端*/
+static uint8_t  s_sinkReady;
 static uint8_t  s_fileOpen;
 static uint8_t  s_syncPending;
 static uint32_t s_dropCount;
 static volatile uint8_t s_dumpReq;      /*串口请求回传日志*/
 static volatile uint8_t s_dumpActive;   /*回传进行中：暂停入队，防回环*/
+
+/**
+  * 功    能：初始化 SD 后端实例并绑定 LOG 角色
+  * 参    数：无
+  * 返 回 值：无
+  * 补    充：只执行一次；绑定发生在打开文件之前，打开失败也不影响角色指向
+  */
+static void LogFile_SinkInit(void)
+{
+    if (s_sinkReady != 0U)
+    {
+        return;
+    }
+    StorSinkSd_Init(&s_sd, "sd");
+    Storage_Bind(STOR_ROLE_LOG, &s_sd.sink);
+    s_sinkReady = 1U;
+}
+
+/**
+  * 功    能：把 LOG 角色降级到黑洞后端
+  * 参    数：无
+  * 返 回 值：无
+  * 补    充：只在初始化阶段调用；运行期不切换，避免和写任务抢句柄
+  */
+static void LogFile_DegradeToNull(void)
+{
+    if (s_nullActive != 0U)
+    {
+        return;
+    }
+
+    StorSinkNull_Init(&s_null, "null");
+    Storage_Bind(STOR_ROLE_LOG, &s_null.sink);
+    s_nullActive = 1U;
+}
 
 /**
   * 功    能：创建日志队列并打开日志文件，定位到末尾准备追加
@@ -47,8 +87,18 @@ static volatile uint8_t s_dumpActive;   /*回传进行中：暂停入队，防�
   */
 uint8_t LogFile_Init(void)
 {
-    FRESULT fr;
+    const StorSink_t *sink;
+    StorRet_t ret = STOR_ERR;
     uint8_t attempt;
+
+    LogFile_SinkInit();
+
+    /*业务只认角色：以后换 Null/W25Q 后端，这里不用改*/
+    sink = Storage_Get(STOR_ROLE_LOG);
+    if (sink == NULL)
+    {
+        return LOGFILE_ERR;
+    }
 
     if (s_fileOpen != 0U)
     {
@@ -64,34 +114,50 @@ uint8_t LogFile_Init(void)
         }
     }
 
-    /*FA_OPEN_ALWAYS：文件不存在就新建，存在就打开，便于多次上电追加。
+    /*无卡时不重试挂载：直接降级，避免 SdCardTask 在启动阶段再等一轮 SDIO 超时*/
+    if (SDCard_IsReady() == 0U)
+    {
+        LogFile_DegradeToNull();
+        sink = Storage_Get(STOR_ROLE_LOG);
+        if ((sink == NULL) || (sink->open(sink, LOG_PATH, 1U) != STOR_OK))
+        {
+            return LOGFILE_ERR;
+        }
+        UART_Printf("[LOG] no media, null sink active (data discarded)\r\n");
+        s_fileOpen = 1U;
+        s_syncPending = 0U;
+        return LOGFILE_OK;
+    }
+
+    /*append=1：文件不存在就新建，存在就定位到末尾，便于多次上电追加。
      *打开失败要"说出来"：启动日志只有 ready=1 而没有 file logging started 时，
-     *必须能看到 fr 是没格式化(FR_NO_FILESYSTEM)还是写保护等，别让排障靠猜。
-     *偶发失败（挂载后时序未稳）重试一次：重新 f_mount 再 f_open*/
+     *必须能看到 lastFr 是没格式化(FR_NO_FILESYSTEM)还是写保护等，别让排障靠猜。
+     *偶发失败（挂载后时序未稳）重试一次：重新 f_mount 再打开*/
     for (attempt = 0U; attempt < 2U; attempt++)
     {
         if (attempt != 0U)
         {
             (void)SDCard_RetryMount();
         }
-        fr = f_open(&s_file, LOG_PATH, FA_OPEN_ALWAYS | FA_WRITE);
-        if (fr == FR_OK)
+        ret = sink->open(sink, LOG_PATH, 1U);
+        if (ret == STOR_OK)
         {
             break;
         }
-        UART_Printf("[LOG] open fail fr=%u path=%s\r\n", (unsigned)fr, LOG_PATH);
+        UART_Printf("[LOG] open fail ret=%u fr=%u path=%s\r\n",
+                    (unsigned)ret, (unsigned)s_sd.lastFr, LOG_PATH);
     }
-    if (fr != FR_OK)
+    if (ret != STOR_OK)
     {
-        return LOGFILE_ERR;
-    }
-
-    /*定位到文件末尾，保证是追加而不是覆盖*/
-    fr = f_lseek(&s_file, f_size(&s_file));
-    if (fr != FR_OK)
-    {
-        (void)f_close(&s_file);
-        return LOGFILE_ERR;
+        /*卡在但文件打不开（未格式化/写保护）也降级：业务继续跑，串口明确说明*/
+        UART_Printf("[LOG] sd open failed, degrade to null sink\r\n");
+        LogFile_DegradeToNull();
+        sink = Storage_Get(STOR_ROLE_LOG);
+        if ((sink == NULL) || (sink->open(sink, LOG_PATH, 1U) != STOR_OK))
+        {
+            return LOGFILE_ERR;
+        }
+        UART_Printf("[LOG] null sink active (data discarded)\r\n");
     }
 
     s_fileOpen = 1U;
@@ -153,23 +219,35 @@ void LogFile_Push(const char *data, uint16_t len)
   */
 static void LogFile_Rollover(void)
 {
-    UINT bw = 0U;
+    const StorSink_t *sink = Storage_Get(STOR_ROLE_LOG);
     const char *mark = "[LOG] --- rotated ---\r\n";
 
-    (void)f_close(&s_file);
+    if (s_nullActive != 0U)
+    {
+        return;   /*黑洞后端没有目录操作，也不该滚动*/
+    }
+
+    if (sink == NULL)
+    {
+        s_fileOpen = 0U;
+        return;
+    }
+
+    (void)sink->close(sink);
     s_fileOpen = 0U;
     s_syncPending = 0U;
 
+    /*改名/删除属于目录操作，记录后端接口不提供，这里仍直接走 FatFS*/
     /*旧备份先删：f_rename 不覆盖已存在的目标文件*/
     (void)f_unlink(LOG_OLD_PATH);
     (void)f_rename(LOG_PATH, LOG_OLD_PATH);
 
-    if (f_open(&s_file, LOG_PATH, FA_CREATE_ALWAYS | FA_WRITE) == FR_OK)
+    if (sink->open(sink, LOG_PATH, 0U) == STOR_OK)
     {
         s_fileOpen = 1U;
         /*新文件首行留个标记，回看时能区分"从哪开始是新一段"*/
-        (void)f_write(&s_file, mark, (UINT)strlen(mark), &bw);
-        (void)f_sync(&s_file);
+        (void)sink->write(sink, mark, (uint32_t)strlen(mark));
+        (void)sink->flush(sink);
     }
 }
 
@@ -177,11 +255,12 @@ static void LogFile_Rollover(void)
   * 功    能：把日志文件内容分块读到串口
   * 参    数：无
   * 返 回 值：无
-  * 补    充：只在 SdCardTask 里调用；回传前先 f_sync，避免看到旧内容；
+  * 补    充：只在 SdCardTask 里调用；回传前先 flush，避免看到旧内容；
   *            回传期间置 s_dumpActive，LogFile_Push 直接丢弃，防止内容被写回去
   */
 static void LogFile_Dump(void)
 {
+    const StorSink_t *sink = Storage_Get(STOR_ROLE_LOG);
     FIL     f;
     UINT    br = 0U;
     FRESULT fr;
@@ -190,23 +269,33 @@ static void LogFile_Dump(void)
     uint8_t  readFail = 0U;
     static char buf[128];   /*静态：SdCardTask 栈只有 2KB，别放大缓冲*/
 
+    if (sink == NULL)
+    {
+        return;
+    }
+
+    if (s_nullActive != 0U)
+    {
+        UART_Printf("[LOG] no media, dump skipped\r\n");
+        return;
+    }
+
     /*先把仍留在 FatFS 缓冲里的内容刷到卡上，否则回传的是旧快照*/
-    (void)f_sync(&s_file);
+    (void)sink->flush(sink);
     s_dumpActive = 1U;
 
     /*FatFS 开了 _FS_LOCK：同一个文件不能同时存在两个已打开对象。
      *写对象还开着时再 f_open 读会返回 FR_LOCKED(16)，
-     *所以先关写对象，读完再重新打开并定位到末尾继续追加*/
-    (void)f_close(&s_file);
+     *所以先关写对象，读完再重新打开继续追加*/
+    (void)sink->close(sink);
     s_fileOpen = 0U;
 
     fr = f_open(&f, LOG_PATH, FA_READ);
     if (fr != FR_OK)
     {
         /*打开失败也要把写对象恢复回来，否则日志从此不再落盘*/
-        if (f_open(&s_file, LOG_PATH, FA_OPEN_ALWAYS | FA_WRITE) == FR_OK)
+        if (sink->open(sink, LOG_PATH, 1U) == STOR_OK)
         {
-            (void)f_lseek(&s_file, f_size(&s_file));
             s_fileOpen = 1U;
         }
         s_dumpActive = 0U;
@@ -247,9 +336,8 @@ static void LogFile_Dump(void)
         UART_Printf("\r\n[LOG] dump read fail fr=%d off=%lu\r\n",
                     (int)fr, (unsigned long)total);
         /*恢复写对象：重新打开并定位到末尾，后续日志继续追加*/
-        if (f_open(&s_file, LOG_PATH, FA_OPEN_ALWAYS | FA_WRITE) == FR_OK)
+        if (sink->open(sink, LOG_PATH, 1U) == STOR_OK)
         {
-            (void)f_lseek(&s_file, f_size(&s_file));
             s_fileOpen = 1U;
         }
         s_dumpActive = 0U;
@@ -260,9 +348,8 @@ static void LogFile_Dump(void)
                 (unsigned long)total, (unsigned long)fsize);
 
     /*恢复写对象：重新打开并定位到末尾，后续日志继续追加*/
-    if (f_open(&s_file, LOG_PATH, FA_OPEN_ALWAYS | FA_WRITE) == FR_OK)
+    if (sink->open(sink, LOG_PATH, 1U) == STOR_OK)
     {
-        (void)f_lseek(&s_file, f_size(&s_file));
         s_fileOpen = 1U;
     }
 
@@ -276,6 +363,11 @@ static void LogFile_Dump(void)
   */
 uint8_t LogFile_RequestDump(void)
 {
+    if (s_nullActive != 0U)
+    {
+        UART_Printf("[LOG] no media\r\n");
+        return 0U;
+    }
     if (s_fileOpen == 0U)
     {
         return 0U;   /*未打开就明确拒绝，不再静默——调用方要给用户一句话*/
@@ -292,9 +384,9 @@ uint8_t LogFile_RequestDump(void)
 void LogFile_TaskRun(void)
 {
     LogItem_t item;
-    UINT bw = 0U;
+    const StorSink_t *sink = Storage_Get(STOR_ROLE_LOG);
 
-    if ((s_fileOpen == 0U) || (s_queue == NULL))
+    if ((s_fileOpen == 0U) || (s_queue == NULL) || (sink == NULL))
     {
         return;
     }
@@ -307,8 +399,8 @@ void LogFile_TaskRun(void)
         return;
     }
 
-    /*写之前看文件是否到上限：f_size 只读 FIL 字段，不访问卡，开销可忽略*/
-    if (f_size(&s_file) >= (FSIZE_t)LOG_MAX_BYTES)
+    /*写之前看文件是否到上限：size 只读 FIL 字段，不访问卡，开销可忽略*/
+    if (sink->size(sink) >= LOG_MAX_BYTES)
     {
         LogFile_Rollover();
         if (s_fileOpen == 0U)
@@ -324,13 +416,13 @@ void LogFile_TaskRun(void)
          *而"最后几条"往往正是死机/复位前最关键的现场*/
         if (s_syncPending > 0U)
         {
-            (void)f_sync(&s_file);
+            (void)sink->flush(sink);
             s_syncPending = 0U;
         }
         return;
     }
 
-    if ((f_write(&s_file, item.data, item.len, &bw) != FR_OK) || (bw != item.len))
+    if (sink->write(sink, item.data, item.len) != STOR_OK)
     {
         return;
     }
@@ -338,7 +430,7 @@ void LogFile_TaskRun(void)
     s_syncPending++;
     if (s_syncPending >= LOG_SYNC_EVERY)
     {
-        (void)f_sync(&s_file);
+        (void)sink->flush(sink);
         s_syncPending = 0U;
     }
 }

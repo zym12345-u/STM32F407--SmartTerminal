@@ -3428,6 +3428,26 @@
               <FilePath>..\Core\App\Types\Storage.h</FilePath>
             </File>
             <File>
+              <FileName>StorSink_Sd.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\App\Bsp\Storage\StorSink_Sd.c</FilePath>
+            </File>
+            <File>
+              <FileName>StorSink_Sd.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\Core\App\Bsp\Storage\StorSink_Sd.h</FilePath>
+            </File>
+            <File>
+              <FileName>StorSink_Null.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\App\Bsp\Storage\StorSink_Null.c</FilePath>
+            </File>
+            <File>
+              <FileName>StorSink_Null.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\Core\App\Bsp\Storage\StorSink_Null.h</FilePath>
+            </File>
+            <File>
               <FileName>bsp_W25Q128.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Core\App\Bsp\W25Q128\bsp_W25Q128.c</FilePath>
