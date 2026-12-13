@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
 <Project xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="project_projx.xsd">
 
   <SchemaVersion>2.1</SchemaVersion>
@@ -673,11 +673,6 @@
               <FilePath>..\Core\App\Tasks\BmsMasterTask.c</FilePath>
             </File>
             <File>
-              <FileName>BmsMasterTask.h</FileName>
-              <FileType>5</FileType>
-              <FilePath>..\Core\App\Tasks\BmsMasterTask.h</FilePath>
-            </File>
-            <File>
               <FileName>MonitorTask.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Core\App\Tasks\MonitorTask.c</FilePath>
@@ -707,6 +702,11 @@
               <FileType>5</FileType>
               <FilePath>../Core/App/Types/SysDiag.h</FilePath>
             </File>
+            <File>
+              <FileName>BmsProto.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>../Core/App/Types/BmsProto.h</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -721,6 +721,11 @@
               <FileName>BmsSim.h</FileName>
               <FileType>5</FileType>
               <FilePath>../Core/App/Bms/BmsSim.h</FilePath>
+            </File>
+            <File>
+              <FileName>BmsProto.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/App/Bms/BmsProto.c</FilePath>
             </File>
           </Files>
         </Group>
