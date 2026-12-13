@@ -1,6 +1,6 @@
 /* comm_log.c
  * 通信日志环形缓冲实现。三通道各自 head/seq/drop，写入方为对应通信任务
- * （CanTask / ModbusTask / WifiMqtt），读取方只有 GuiTask 的通信监视页。
+ * （CanTask / ModbusTask / BmsMasterTask / WifiMqtt），读取方只有 GuiTask 的诊断页。
  *
  * 并发口径：Push/Snapshot 都用 taskENTER_CRITICAL 短临界区（Push 只 memcpy 一条 38B；
  * Snapshot 拷整环，CAN 满环 32 条约 1.2KB，仍在几十 us 量级，且只在有新帧时调用）；
@@ -29,6 +29,7 @@ typedef struct
     uint16_t    depth;    /*本通道环形深度，下标一律对 depth 取模*/
     uint16_t    head;     /*下一个写入槽下标 0~depth-1*/
     uint16_t    seq;      /*累计入环条数（回绕安全：只比差值）*/
+    uint16_t    rxSeq;    /*累计"收方向"条数（tx=0），诊断页判链路有没有回包用*/
     uint16_t    readSeq;  /*GUI 上次整体拷走时的 seq（判"覆盖了未读的"用）*/
     uint16_t    drop;     /*累计被挤掉且没被 GUI 读走的条数*/
 } CommLogRing;
@@ -39,9 +40,9 @@ static CommLogItem s_itemMqtt[COMMLOG_DEPTH_MQTT];
 
 static CommLogRing s_ring[COMMLOG_CH_N] =
 {
-    { s_itemCan,  COMMLOG_DEPTH_CAN,  0U, 0U, 0U, 0U },
-    { s_item485,  COMMLOG_DEPTH_485,  0U, 0U, 0U, 0U },
-    { s_itemMqtt, COMMLOG_DEPTH_MQTT, 0U, 0U, 0U, 0U },
+    { s_itemCan,  COMMLOG_DEPTH_CAN,  0U, 0U, 0U, 0U, 0U },
+    { s_item485,  COMMLOG_DEPTH_485,  0U, 0U, 0U, 0U, 0U },
+    { s_itemMqtt, COMMLOG_DEPTH_MQTT, 0U, 0U, 0U, 0U, 0U },
 };
 
 /**
@@ -67,6 +68,10 @@ static void Ring_Put(uint8_t ch, uint8_t tx, const char *text)
     r->item[r->head].text[COMMLOG_LEN - 1U] = '\0';
     r->head = (uint16_t)((r->head + 1U) % r->depth);
     r->seq++;
+    if (tx == 0U)
+    {
+        r->rxSeq++;                             /*只统计对方发来的帧，诊断页判断链用*/
+    }
     taskEXIT_CRITICAL();
 }
 
@@ -152,6 +157,17 @@ uint16_t CommLog_Seq(uint8_t ch)
 }
 
 /**
+  * 功    能：取某通道累计收方向条数（只算 tx=0）
+  * 参    数：ch  通道号 0~2（越界按 0 处理）
+  * 返 回 值：累计收帧数，16 位回绕
+  */
+uint16_t CommLog_RxSeq(uint8_t ch)
+{
+    if (ch >= COMMLOG_CH_N) { ch = 0U; }
+    return s_ring[ch].rxSeq;
+}
+
+/**
   * 功    能：清空某通道环形（CLR 按钮）：seq 归零、head 回 0；drop 统计保留
   * 参    数：ch  通道号 0~2（越界按 0 处理）
   * 返 回 值：无
@@ -165,6 +181,7 @@ void CommLog_Clear(uint8_t ch)
     taskENTER_CRITICAL();
     s_ring[ch].head    = 0U;
     s_ring[ch].seq     = 0U;
+    s_ring[ch].rxSeq   = 0U;
     s_ring[ch].readSeq = 0U;        /*清空后未读为 0，drop 不因历史未读继续涨*/
     taskEXIT_CRITICAL();
 }

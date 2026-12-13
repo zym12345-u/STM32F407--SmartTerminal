@@ -308,11 +308,11 @@ void GUI_CreateMainScreen(void)
   GUI_CreateSensorCard(scr);
   GUI_CreateLedCard(scr);
 
-  /* 四药丸：WiFi / BMS / OTA / COMM 各自文件管自己的按钮与事件 */
+  /* 四药丸：WiFi / BMS / OTA / DIAG 各自文件管自己的按钮与事件 */
   GUI_CreateWifiEntry(scr);
   GUI_CreateBmsEntry(scr);
   GUI_CreateUpdateEntry(scr);
-  GUI_CreateCommEntry(scr);   /* 第四颗 COMM：进通信监视页（P1 已落地） */
+  GUI_CreateDiagEntry(scr);   /* 第四颗 DIAG：进诊断页（链路健康 + 原始帧） */
 }
 
 /*传感器刷新*/

@@ -1,6 +1,6 @@
 /* comm_log.h
  * 通信日志环形缓冲（CAN/485/MQTT 三通道）：各通信任务在收发点登记一行文本，
- * GUI 通信监视页（GuiCommScreen）读取显示。
+ * GUI 诊断页（GuiDiagScreen）读取显示。
  * 写侧：各通信任务上下文调用 Push*，内部关调度短临界区拷贝，无堆操作；
  * 读侧：GuiTask 用 Snapshot 整体拷出（同样临界区），避免读到撕裂条目。
  * **只允许任务上下文调用**：内部是 taskENTER_CRITICAL，ISR 里要登记请先队列投递，
@@ -72,6 +72,15 @@ void CommLog_PushText(uint8_t tx, const char *text);
 uint16_t CommLog_Seq(uint8_t ch);
 
 /**
+  * 功    能：取某通道累计"收方向"条数（只算 tx=0 的条目，不含自己发出的帧）
+  * 参    数：ch  通道号 0~2
+  * 返 回 值：累计收帧数（16 位回绕，调用方只比差值）
+  * 补    充：诊断页用它判断"链路有没有回包"：485 主站模式下发送照常入环，
+  *            只看 CommLog_Seq 时拔掉从站也一直有流量，看不出断链。单写者口径同 Seq。
+  */
+uint16_t CommLog_RxSeq(uint8_t ch);
+
+/**
   * 功    能：清空某通道环形（CLR 按钮用）：seq 归零、条目作废；drop 统计保留
   * 参    数：ch  通道号 0~2
   * 返 回 值：无
@@ -85,6 +94,9 @@ void CommLog_Clear(uint8_t ch);
   * 补    充：[2026-11-28 口径] 只统计"挤掉时还没被 GUI 读走"的条目：环写满后，
   *            GUI 每 Snapshot 一次就把 readSeq 推到当时 seq，正常跟读时 drop 不涨；
   *            停在别的页面（或 HOLD 期间一直不 Snapshot）才会累加，即用户确实漏看。
+  *            [2026-12-09] 诊断页不再展示这个数：它把"离开页面的时长"也算了进去，
+  *            挂在常驻卡片上会一直涨，看起来像故障。硬件级丢弃请看 CanStats_t 的
+  *            rx_drop/tx_drop，链路活性看 CommLog_RxSeq。接口保留给需要"漏看了多少条"的场景。
   */
 uint16_t CommLog_Dropped(uint8_t ch);
 

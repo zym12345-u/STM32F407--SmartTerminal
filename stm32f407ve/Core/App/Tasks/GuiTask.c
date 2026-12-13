@@ -289,7 +289,7 @@ void StartGuiTask(void *argument)
   GUI_CreateWifiScreen();
   GUI_CreateOtaScreen();
   GUI_CreateBmsScreen();
-  GUI_CreateCommScreen();   /* 通信监视页（P1）：预建，主屏 COMM 药丸切入 */
+  GUI_CreateDiagScreen();   /* 诊断页：预建，主屏 DIAG 药丸切入 */
 
   /* LVGL 定时器挂在 lv_timer_handler() 上，只有主循环跑到它才执行 */
   /* 传感器刷新:1s */

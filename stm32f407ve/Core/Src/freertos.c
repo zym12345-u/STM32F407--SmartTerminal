@@ -68,6 +68,7 @@ extern void SDCardTask_Create(void);    /*TF 卡延后初始化*/
 #include "BmsSim.h"                    /*虚拟 AFE：无 BMS 硬件时产生电池数据*/
 #include "bsp_Power.h"                 /*VREFINT 反推 VDD*/
 #include "lvgl.h"                      /*内存体检要读 LVGL 池统计*/
+#include "SysDiag.h"                   /*复位原因：诊断页要读，必须在清 RCC 标志前落盘*/
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -95,6 +96,9 @@ extern void SDCardTask_Create(void);    /*TF 卡延后初始化*/
 
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
+/* 上电复位原因：本文件在清 RCC 标志前写一次，诊断页（GuiDiagScreen）读。
+ * 单写多读、只在启动阶段写，不需要加锁；volatile 防优化掉 */
+volatile uint8_t g_sysResetCause = (uint8_t)SYS_RST_POR;
 /* USER CODE END Variables */
 /* Definitions for KEYTask */
 osThreadId_t KEYTaskHandle;
@@ -160,22 +164,27 @@ void MX_FREERTOS_Init(void) {
   /* 读复位标志后立即清除；NRST 引脚总会置位，所以看门狗/软件复位优先判断 */
   if (__HAL_RCC_GET_FLAG(RCC_FLAG_IWDGRST))
   {
+    g_sysResetCause = (uint8_t)SYS_RST_IWDG;
     UART_Printf("[SYS] reset cause: IWDG watchdog!\r\n");
   }
   else if (__HAL_RCC_GET_FLAG(RCC_FLAG_WWDGRST))
   {
+    g_sysResetCause = (uint8_t)SYS_RST_WWDG;
     UART_Printf("[SYS] reset cause: WWDG watchdog\r\n");
   }
   else if (__HAL_RCC_GET_FLAG(RCC_FLAG_SFTRST))
   {
+    g_sysResetCause = (uint8_t)SYS_RST_SOFT;
     UART_Printf("[SYS] reset cause: software (Keil flash / NVIC_SystemReset)\r\n");
   }
   else if (__HAL_RCC_GET_FLAG(RCC_FLAG_LPWRRST))
   {
+    g_sysResetCause = (uint8_t)SYS_RST_LPWR;
     UART_Printf("[SYS] reset cause: low-power management\r\n");
   }
   else
   {
+    g_sysResetCause = (uint8_t)SYS_RST_POR;
     UART_Printf("[SYS] reset cause: power-on / NRST pin\r\n");
   }
   __HAL_RCC_CLEAR_RESET_FLAGS();

@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+﻿<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
 <Project xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="project_projx.xsd">
 
   <SchemaVersion>2.1</SchemaVersion>
@@ -702,6 +702,11 @@
               <FileType>5</FileType>
               <FilePath>../Core/App/Types/CanData.h</FilePath>
             </File>
+            <File>
+              <FileName>SysDiag.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>../Core/App/Types/SysDiag.h</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -773,9 +778,9 @@
               <FilePath>../Core/App/Gui/GuiBmsScreen.c</FilePath>
             </File>
             <File>
-              <FileName>GuiCommScreen.c</FileName>
+              <FileName>GuiDiagScreen.c</FileName>
               <FileType>1</FileType>
-              <FilePath>../Core/App/Gui/GuiCommScreen.c</FilePath>
+              <FilePath>../Core/App/Gui/GuiDiagScreen.c</FilePath>
             </File>
           </Files>
         </Group>

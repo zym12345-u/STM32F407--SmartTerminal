@@ -49,7 +49,7 @@
 #define COLOR_AL_TRACK      lv_color_hex(0xd4d4d7)   /* --track     rgba(120,120,128,.32) 叠白，开关关态轨 */
 #define COLOR_AL_PRESSED    lv_color_hex(0xe2e4ea)   /* --pressed   按压态 */
 
-/* ── 主屏底部药丸键几何（四颗 WiFi/BMS/OTA/COMM，前三颗入口分在各文件，COMM 虚位在主屏建）── */
+/* ── 主屏底部药丸键几何（四颗 WiFi/BMS/OTA/DIAG，入口各自文件建）── */
 #define GUI_PILL_N      4                               /* 药丸颗数（DESIGN §4 四药丸，样稿口径） */
 #define GUI_PILL_W      72                              /* 药丸宽 = (306 - 3*6) / 4 */
 #define GUI_PILL_H      28                              /* 药丸高（触摸目标 ≥20px） */
@@ -101,8 +101,9 @@ void SensorRefreshTimerCb(lv_timer_t *timer);
 void WifiEventTimerCb(lv_timer_t *timer);
 void OtaStatusTimerCb(lv_timer_t *timer);
 
-/* 通信监视页（P1，2026-11-27）：预建于 GuiTask 初始化，入口药丸在主屏 */
-void GUI_CreateCommScreen(void);          /* 一次性搭建通信页（CAN/485/MQTT 日志 + HOLD/CLR/BACK） */
-void GUI_CreateCommEntry(lv_obj_t *scr);  /* 主屏第四颗药丸 COMM */
+/* 诊断页（2026-12-09 由通信监视页改造）：预建于 GuiTask 初始化，入口药丸在主屏。
+ * 上半屏链路健康/错误计数/复位原因，下半屏 CAN/485/MQTT 原始帧 */
+void GUI_CreateDiagScreen(void);          /* 一次性搭建诊断页（诊断卡 + 4 行原始帧 + HOLD/CLR/BACK） */
+void GUI_CreateDiagEntry(lv_obj_t *scr);  /* 主屏第四颗药丸 DIAG */
 
 #endif /* __GUI_COMMON_H */
