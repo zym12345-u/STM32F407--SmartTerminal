@@ -133,6 +133,7 @@ static void BmsSim_Recalc(void)
     g_bmsData.balanceMask  = balance;
     g_bmsData.mosChg      = chg;
     g_bmsData.mosDsg      = dsg;
+    g_bmsData.updateSeq++;      /* 供报警管理判断"数据还在更新" */
 
     if (flags != 0U)
     {

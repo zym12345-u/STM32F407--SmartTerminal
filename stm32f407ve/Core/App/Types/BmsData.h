@@ -45,6 +45,7 @@ typedef struct
     uint8_t  balanceMask;               /* 正在均衡的单体位，bit0=第 1 节 */
     uint8_t  mosChg;                    /* 充电 MOS：1=开 0=关 */
     uint8_t  mosDsg;                    /* 放电 MOS：1=开 0=关 */
+    uint16_t updateSeq;                 /* 发布序号：写方每发布一帧 +1，读方据此判断数据是否还在更新 */
 } BmsData_t;
 
 /* BMS 快照实体，BmsSim 写 */

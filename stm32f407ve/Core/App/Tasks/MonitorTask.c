@@ -9,6 +9,7 @@
 
 #include "bsp_IWDG.h"
 #include "bsp_bootflag.h"   /*OTA-2：系统健康跑起来后向 BootLoader 确认*/
+#include "AlarmMgr.h"       /*报警判定：500ms 一次，与监控同周期*/
 #include "usart.h"   /* UART_Printf */
 
 #define MONITOR_INTERVAL_MS     500U    /*监控周期，单位 ms，本任务读*/
@@ -33,12 +34,14 @@ void StartMonitorTask(void *argument)
 
     /*IWDG 超时约 1s，启动后无法关闭*/
     IWDG_Init();
+    Alarm_Init();       /*报警状态清零；首帧 BMS 数据到达前按"链路离线"处理*/
     UART_Printf("[MON] IWDG started (timeout ~1s)\r\n");
 
     for (;;)
     {
         /*本任务不检查自己，自身卡死时没人喂狗，由 IWDG 复位*/
         Watchdog_Heartbeat(WDT_TASK_MONITOR);
+        Alarm_Poll();       /*报警判定：链路/传感器/BMS 数值，周期与监控一致（500ms）*/
 
         if (Watchdog_CheckAllAlive())
         {

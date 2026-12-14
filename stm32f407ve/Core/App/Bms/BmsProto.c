@@ -110,6 +110,7 @@ static void BmsProto_Publish(const uint16_t *cells, uint16_t packMv, int16_t cur
     g_bmsData.soh          = 100U;
     g_bmsData.protectFlags = 0U;
     g_bmsData.balanceMask  = (uint8_t)(balance & 0x1FU);
+    g_bmsData.updateSeq++;      /* 供报警管理判断"数据还在更新" */
 
     if (currentMa > 50)
     {
