@@ -33,6 +33,7 @@
 #include "bsp_History.h"
 #include "bsp_Power.h"
 #include "bsp_RS485.h"          /*BMS_SOURCE_RS485：判断仿真注入是否有效*/
+#include "AlarmMgr.h"           /*bms status 附带报警快照，供回归脚本断言*/
 #include "bsp_LCD_ILI9341.h"
 #include <stdio.h>
 #include <string.h>
@@ -70,6 +71,7 @@ static void Command_HandleBms(const char *arg)
   int a;
   int b;
   BmsData_t d;
+  AlarmSnapshot_t alm;
 
 #if BMS_SOURCE_RS485
   /*真板模式下 freertos.c 不调用 BmsSim_Init，注入进去也没人发布。
@@ -95,6 +97,12 @@ static void Command_HandleBms(const char *arg)
     UART_Printf("[BMS] temp=%d,%d Cx10 chg=%u dsg=%u bal=0x%02X\r\n",
                 (int)d.tempC10[0], (int)d.tempC10[1],
                 (unsigned)d.mosChg, (unsigned)d.mosDsg, (unsigned)d.balanceMask);
+
+    /*报警快照单独一行：回归脚本靠 alm= 这一行做位判定，比解析异步 [ALM] 日志稳*/
+    Alarm_GetSnapshot(&alm);
+    UART_Printf("[BMS] alm=0x%04X unack=0x%04X lv=%u\r\n",
+                (unsigned)alm.activeMask, (unsigned)alm.unackedMask,
+                (unsigned)alm.highestLevel);
 #if BMS_SOURCE_RS485
     UART_Printf("[BMS] seq=%u src=RS485 (link sim n/a)\r\n", (unsigned)d.updateSeq);
 #else
