@@ -24,4 +24,13 @@ void Alarm_AckAll(void);
 /* 取快照，内部临界区保护，可在任意任务调用 */
 void Alarm_GetSnapshot(AlarmSnapshot_t *out);
 
+/* 单个报警码的短名（英文，避免小字库缺字），GUI/日志用 */
+const char *Alarm_Name(uint16_t code);
+
+/* 按报警集合算最高等级，GUI 用它决定颜色 */
+uint8_t Alarm_LevelOfMask(uint16_t mask);
+
+/* 统计集合里活动报警的个数 */
+uint8_t Alarm_Count(uint16_t mask);
+
 #endif /* __ALARM_MGR_H */

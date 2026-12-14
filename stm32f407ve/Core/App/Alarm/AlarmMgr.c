@@ -76,7 +76,7 @@ static void Alarm_EvalBit(uint16_t *act, uint16_t code, uint8_t setNow, uint8_t 
   * 返 回 值：AlarmLevel_t
   * 补    充：过压/欠压/过流/过温/低温/链路断开算严重，其余算告警
   */
-static uint8_t Alarm_LevelOf(uint16_t mask)
+uint8_t Alarm_LevelOfMask(uint16_t mask)
 {
     uint16_t critical = (uint16_t)(ALM_BMS_OV | ALM_BMS_UV | ALM_BMS_OC |
                                    ALM_BMS_OT | ALM_BMS_UT | ALM_BMS_OFFLINE);
@@ -248,7 +248,7 @@ void Alarm_Poll(void)
     {
         UART_Printf("[ALM] +0x%04X -0x%04X active=0x%04X lv=%u\r\n",
                     (unsigned)setBits, (unsigned)clrBits,
-                    (unsigned)s_active, (unsigned)Alarm_LevelOf(s_active));
+                    (unsigned)s_active, (unsigned)Alarm_LevelOfMask(s_active));
     }
 }
 
@@ -284,7 +284,46 @@ void Alarm_GetSnapshot(AlarmSnapshot_t *out)
     taskENTER_CRITICAL();
     out->activeMask = s_active;
     out->unackedMask = (uint16_t)(s_active & (uint16_t)~s_acked);
-    out->highestLevel = Alarm_LevelOf(s_active);
+    out->highestLevel = Alarm_LevelOfMask(s_active);
     out->seq = s_seq;
     taskEXIT_CRITICAL();
+}
+
+/**
+  * 功    能：报警码转短名
+  * 参    数：code  单个报警码
+  * 返 回 值：静态字符串，未识别的位返回 "ALM"
+  * 补    充：用英文短名而不是中文，避免小字号字库缺字导致空白
+  */
+const char *Alarm_Name(uint16_t code)
+{
+    switch (code)
+    {
+        case ALM_BMS_OV:         return "OV";
+        case ALM_BMS_UV:         return "UV";
+        case ALM_BMS_OC:         return "OC";
+        case ALM_BMS_OT:         return "OT";
+        case ALM_BMS_UT:         return "UT";
+        case ALM_BMS_IMBALANCE:  return "IMB";
+        case ALM_BMS_OFFLINE:    return "OFFLINE";
+        case ALM_SENSOR_FAULT:   return "SENSOR";
+        default:                 return "ALM";
+    }
+}
+
+/**
+  * 功    能：统计报警集合里的活动个数
+  * 参    数：mask  报警集合
+  * 返 回 值：活动报警位数
+  */
+uint8_t Alarm_Count(uint16_t mask)
+{
+    uint8_t n = 0U;
+
+    while (mask != 0U)
+    {
+        n = (uint8_t)(n + (mask & 0x1U));
+        mask >>= 1U;
+    }
+    return n;
 }

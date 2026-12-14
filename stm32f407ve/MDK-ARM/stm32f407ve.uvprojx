@@ -807,6 +807,11 @@
               <FileType>1</FileType>
               <FilePath>../Core/App/Gui/GuiDiagScreen.c</FilePath>
             </File>
+            <File>
+              <FileName>GuiAlarmScreen.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/App/Gui/GuiAlarmScreen.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>

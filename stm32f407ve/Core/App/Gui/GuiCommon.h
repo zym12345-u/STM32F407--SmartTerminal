@@ -106,4 +106,10 @@ void OtaStatusTimerCb(lv_timer_t *timer);
 void GUI_CreateDiagScreen(void);          /* 一次性搭建诊断页（诊断卡 + 4 行原始帧 + HOLD/CLR/BACK） */
 void GUI_CreateDiagEntry(lv_obj_t *scr);  /* 主屏第四颗药丸 DIAG */
 
+/* 报警页（2026-12-14）：主屏状态栏报警胶囊进入，活动报警列表 + 全部确认 + 返回 */
+void GUI_CreateAlarmScreen(void);         /* 一次性搭建报警页 */
+void GUI_ShowAlarmScreen(void);           /* 切换动画进入报警页 */
+void GUI_RefreshAlarmScreen(void);        /* 用报警快照刷新列表（1s） */
+void GUI_RefreshAlarmChip(void);          /* 刷新主屏状态栏的报警胶囊（1s） */
+
 #endif /* __GUI_COMMON_H */

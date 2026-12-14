@@ -17,6 +17,8 @@
 #include "LEDType.h"
 #include "SensorData.h"
 #include "ClockData.h"
+#include "AlarmMgr.h"
+#include "AlarmData.h"
 #include "usart.h"
 #include "GuiCommon.h"
 #include <stdio.h>
@@ -41,6 +43,10 @@ static lv_obj_t *labelLight;
 static lv_obj_t *labelWifiIcon;
 static lv_obj_t *labelFwVer;
 static lv_obj_t *labelClock;
+
+/* 状态栏报警胶囊：有活动报警时顶替时钟显示，点击进入报警页 */
+static lv_obj_t *s_alarmChip;
+static lv_obj_t *s_alarmChipTxt;
 
 /*LED 命令投递*/
 
@@ -146,6 +152,17 @@ static void GUI_CreateSensorCard(lv_obj_t *scr)
 }
 
 /**
+  * 功    能：状态栏报警胶囊的点击回调：进入报警页
+  * 参    数：event  未使用
+  * 返 回 值：无
+  */
+static void AlarmChipCb(lv_event_t *event)
+{
+  (void)event;
+  GUI_ShowAlarmScreen();
+}
+
+/**
   * 功    能：在主屏顶部建状态栏（左：绿点 + WiFi + 固件版本，右：时钟）
   * 参    数：scr  目标屏幕，主屏对象
   * 返 回 值：无
@@ -200,6 +217,26 @@ static void GUI_CreateStatusBar(lv_obj_t *scr)
   lv_label_set_text(labelClock, "syncing...");
   lv_obj_add_style(labelClock, &Gui_Styles()->txtMono, 0);
   lv_obj_align(labelClock, LV_ALIGN_TOP_RIGHT, -8, 3);
+
+  /* 报警胶囊：默认隐藏；有活动报警时顶替时钟，点击进报警页 */
+  s_alarmChip = lv_btn_create(scr);
+  lv_obj_remove_style_all(s_alarmChip);
+  lv_obj_add_style(s_alarmChip, &Gui_Styles()->btnWifi, 0);
+  lv_obj_set_size(s_alarmChip, 62, 18);
+  lv_obj_set_pos(s_alarmChip, 250, 2);
+  lv_obj_set_style_bg_color(s_alarmChip, COLOR_AL_RED, 0);
+  lv_obj_set_style_bg_opa(s_alarmChip, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(s_alarmChip, 0, 0);
+  lv_obj_set_style_radius(s_alarmChip, 9, 0);
+  lv_obj_set_style_shadow_width(s_alarmChip, 0, 0);
+  lv_obj_add_event_cb(s_alarmChip, AlarmChipCb, LV_EVENT_CLICKED, NULL);
+
+  s_alarmChipTxt = lv_label_create(s_alarmChip);
+  lv_label_set_text(s_alarmChipTxt, "ALM 0");
+  lv_obj_set_style_text_color(s_alarmChipTxt, lv_color_hex(0xffffff), 0);
+  lv_obj_set_style_text_font(s_alarmChipTxt, BSP_Font_Ui12(), 0);
+  lv_obj_center(s_alarmChipTxt);
+  lv_obj_add_flag(s_alarmChip, LV_OBJ_FLAG_HIDDEN);
 }
 
 /**
@@ -374,6 +411,39 @@ void SensorRefreshTimerCb(lv_timer_t *timer)
     lv_label_set_text(labelClock, buf);
   }
 
+  /* 报警：胶囊与报警页 1s 同步一次；无报警时胶囊隐藏、时钟恢复 */
+  GUI_RefreshAlarmChip();
+  GUI_RefreshAlarmScreen();
+
   /*主屏 OTA 入口高亮由 OTA 模块维护*/
   GUI_RefreshMainOtaEntry();
+}
+
+/**
+  * 功    能：刷新状态栏报警胶囊：有报警时顶替时钟并显示条数，无报警时恢复时钟
+  * 参    数：无
+  * 返 回 值：无
+  * 补    充：1s 周期调用；最高等级决定底色（严重红 / 告警橙），点击进报警页
+  */
+void GUI_RefreshAlarmChip(void)
+{
+  AlarmSnapshot_t snap;
+  char buf[12];
+
+  Alarm_GetSnapshot(&snap);
+
+  if (snap.activeMask == 0U)
+  {
+    lv_obj_add_flag(s_alarmChip, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(labelClock, LV_OBJ_FLAG_HIDDEN);
+    return;
+  }
+
+  snprintf(buf, sizeof(buf), "ALM %u", (unsigned)Alarm_Count(snap.activeMask));
+  lv_label_set_text(s_alarmChipTxt, buf);
+  lv_obj_set_style_bg_color(s_alarmChip,
+                            (snap.highestLevel == (uint8_t)ALM_LV_CRITICAL) ? COLOR_AL_RED : COLOR_AL_ORANGE,
+                            0);
+  lv_obj_add_flag(labelClock, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_clear_flag(s_alarmChip, LV_OBJ_FLAG_HIDDEN);
 }

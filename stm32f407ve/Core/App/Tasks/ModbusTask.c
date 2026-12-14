@@ -53,6 +53,10 @@
  * 0x002A       MOS 状态  RO    bit0=CHG bit1=DSG，1=开
  * 0x002B       单体数量  RO    1~4
  * 0x002C~0x002F 单体电压 RO    mV
+ * 0x0030       报警活动位 RO    ALM_* 位组合
+ * 0x0031       报警未确认 RO    ALM_* 位组合
+ * 0x0032       报警最高级 RO    0=无 1=告警 2=严重
+ * 0x0033       报警确认   WO    写 1 = 全部确认（读回 0）
  */
 /*按空闲整缓冲一次取完，需主站遵守帧间隔 >= 3.5T；01/05 线圈与 04 输入寄存器未实现，LED 用保持寄存器*/
 #include <stdint.h>
@@ -71,6 +75,7 @@
 #include "LEDType.h"
 #include "BmsData.h"
 #include "BmsSim.h"
+#include "AlarmMgr.h"       /*报警寄存器与远程确认*/
 
 /*队列由 freertos.c 创建，LEDTask 消费后释放*/
 extern osMessageQueueId_t LEDQueueHandle;
@@ -78,9 +83,10 @@ extern osMessageQueueId_t LEDQueueHandle;
 /*参数定义*/
 #define MB_SLAVE_ADDR           1U      /*本从站地址*/
 #define MB_FRAME_MAX            256U    /*一帧最长 256 字节*/
-#define MB_REG_MAP_END          0x0030U /*有效寄存器区间 [0, 0x0030)*/
+#define MB_REG_MAP_END          0x0034U /*有效寄存器区间 [0, 0x0034)*/
 #define MB_REG_GREEN            0x0010U /*绿灯寄存器地址*/
 #define MB_REG_BLUE             0x0011U /*蓝灯寄存器地址*/
+#define MB_REG_ALM_ACK          0x0033U /*报警确认命令：写 1 全部确认*/
 
 /*功能码*/
 #define MB_FUNC_READ_HOLDING    0x03U   /*03 读保持寄存器*/
@@ -191,6 +197,26 @@ static uint16_t MB_RegRead(uint16_t reg)
             return (bms.cellCount >= 3U) ? bms.cellMv[2] : 0xFFFFU;
         case 0x002FU:   /*单体4 mV*/
             return (bms.cellCount >= 4U) ? bms.cellMv[3] : 0xFFFFU;
+        case 0x0030U:   /*报警活动位*/
+        {
+            AlarmSnapshot_t a;
+            Alarm_GetSnapshot(&a);
+            return a.activeMask;
+        }
+        case 0x0031U:   /*报警未确认位*/
+        {
+            AlarmSnapshot_t a;
+            Alarm_GetSnapshot(&a);
+            return a.unackedMask;
+        }
+        case 0x0032U:   /*报警最高等级 0=无 1=告警 2=严重*/
+        {
+            AlarmSnapshot_t a;
+            Alarm_GetSnapshot(&a);
+            return (uint16_t)a.highestLevel;
+        }
+        case 0x0033U:   /*报警确认命令，只写不读*/
+            return 0U;
         default:        /*保留区间，读 0xFFFF*/
             return 0xFFFFU;
     }
@@ -262,7 +288,7 @@ static uint16_t MB_OnWriteSingle(const uint8_t *req, uint16_t reqLen,
     reg = (uint16_t)((uint16_t)req[2] << 8 | req[3]);
     val = (uint16_t)((uint16_t)req[4] << 8 | req[5]);
 
-    if (reg != MB_REG_GREEN && reg != MB_REG_BLUE)
+    if ((reg != MB_REG_GREEN) && (reg != MB_REG_BLUE) && (reg != MB_REG_ALM_ACK))
     {
         /*保留寄存器一律回 02，与 16 的静默忽略不同*/
         if (!isBroadcast)
@@ -274,14 +300,24 @@ static uint16_t MB_OnWriteSingle(const uint8_t *req, uint16_t reqLen,
         return 0U;
     }
 
-    if (!isBroadcast)
+    if (reg == MB_REG_ALM_ACK)
+    {
+        if (val != 0U)
+        {
+            Alarm_AckAll();
+        }
+    }
+    else
     {
         MB_LedWrite(reg, val);
+    }
+
+    if (!isBroadcast)
+    {
         (void)memcpy(resp, req, 8U);                    /*06 正常响应＝原样回显请求*/
         return 8U;
     }
 
-    MB_LedWrite(reg, val);
     return 0U;
 }
 

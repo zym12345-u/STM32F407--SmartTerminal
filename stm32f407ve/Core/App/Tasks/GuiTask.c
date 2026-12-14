@@ -290,6 +290,7 @@ void StartGuiTask(void *argument)
   GUI_CreateOtaScreen();
   GUI_CreateBmsScreen();
   GUI_CreateDiagScreen();   /* 诊断页：预建，主屏 DIAG 药丸切入 */
+  GUI_CreateAlarmScreen();  /* 报警页：预建，主屏状态栏报警胶囊切入 */
 
   /* LVGL 定时器挂在 lv_timer_handler() 上，只有主循环跑到它才执行 */
   /* 传感器刷新:1s */
