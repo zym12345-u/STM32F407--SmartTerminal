@@ -32,6 +32,7 @@
 #include "bsp_SDCard.h"
 #include "bsp_History.h"
 #include "bsp_Power.h"
+#include "bsp_RS485.h"          /*BMS_SOURCE_RS485：判断仿真注入是否有效*/
 #include "bsp_LCD_ILI9341.h"
 #include <stdio.h>
 #include <string.h>
@@ -59,15 +60,26 @@ static uint8_t s_lineLen = 0U;
 
 /**
   * 功    能：处理 bms 调试命令，用于没有真实 AFE 时注入电压/电流/温度并观察保护
-  * 参    数：arg  子命令：status / cell <1-4> <mv> / cur <ma> / temp <1-2> <c10> / clear / mos <chg> <dsg>
+  * 参    数：arg  子命令：status / cell <1-5> <mv> / cur <ma> / temp <1-2> <c10> / link <0|1> / clear / mos <chg> <dsg>
   * 返 回 值：无
-  * 补    充：只操作 BmsSim，不碰真实硬件；接真 AFE 后这些命令可以保留为测试入口
+  * 补    充：只操作 BmsSim，不碰真实硬件；接真 AFE 后这些命令可以保留为测试入口。
+  *            BMS_SOURCE_RS485=1（真板模式）下 BmsSim 不初始化，注入会被明确拒绝、只放行 status
   */
 static void Command_HandleBms(const char *arg)
 {
   int a;
   int b;
   BmsData_t d;
+
+#if BMS_SOURCE_RS485
+  /*真板模式下 freertos.c 不调用 BmsSim_Init，注入进去也没人发布。
+   *这里必须明说，否则看起来像"命令坏了"——只有 status 在真板模式下有意义*/
+  if (strcmp(arg, "status") != 0)
+  {
+    UART_Printf("[BMS] injection ignored: BMS_SOURCE_RS485=1, rebuild with 0 to inject\r\n");
+    return;
+  }
+#endif
 
   if (strcmp(arg, "status") == 0)
   {
@@ -83,6 +95,12 @@ static void Command_HandleBms(const char *arg)
     UART_Printf("[BMS] temp=%d,%d Cx10 chg=%u dsg=%u bal=0x%02X\r\n",
                 (int)d.tempC10[0], (int)d.tempC10[1],
                 (unsigned)d.mosChg, (unsigned)d.mosDsg, (unsigned)d.balanceMask);
+#if BMS_SOURCE_RS485
+    UART_Printf("[BMS] seq=%u src=RS485 (link sim n/a)\r\n", (unsigned)d.updateSeq);
+#else
+    UART_Printf("[BMS] seq=%u sim=%s\r\n", (unsigned)d.updateSeq,
+                (BmsSim_GetLinkUp() != 0U) ? "link-up" : "link-DOWN");
+#endif
     return;
   }
 
@@ -119,6 +137,20 @@ static void Command_HandleBms(const char *arg)
     return;
   }
 
+  if (sscanf(arg, "link %d", &a) == 1)
+  {
+    BmsSim_SetLinkUp((uint8_t)((a != 0) ? 1U : 0U));
+    if (a != 0)
+    {
+      UART_Printf("[BMS] link = up\r\n");
+    }
+    else
+    {
+      UART_Printf("[BMS] link = DOWN, expect ALM_BMS_OFFLINE in 3s\r\n");
+    }
+    return;
+  }
+
   if (strcmp(arg, "clear") == 0)
   {
     BmsSim_ClearFaults();
@@ -133,7 +165,7 @@ static void Command_HandleBms(const char *arg)
     return;
   }
 
-  UART_Printf("[CMD] usage: bms status|cell <1-4> <mv>|cur <ma>|temp <1-2> <c10>|clear|mos <chg> <dsg>\r\n");
+  UART_Printf("[CMD] usage: bms status|cell <1-5> <mv>|cur <ma>|temp <1-2> <c10>|link <0|1>|clear|mos <chg> <dsg>\r\n");
 }
 
 /**

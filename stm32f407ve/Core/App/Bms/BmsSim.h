@@ -29,4 +29,11 @@ void BmsSim_ClearFaults(void);
 /* 手动设置 MOS 请求，保护触发时仍会被强制关断 */
 void BmsSim_SetMos(uint8_t chg, uint8_t dsg);
 
+/* 模拟通信链路：0=断开（整帧停止发布，updateSeq 不再增长，3s 后触发 ALM_BMS_OFFLINE），1=正常
+ * 只在 BMS_SOURCE_RS485=0（仿真源）下有意义；真板模式复现链路断开靠拔 485 线 */
+void BmsSim_SetLinkUp(uint8_t up);
+
+/* 查询链路模拟状态：1=通，0=断 */
+uint8_t BmsSim_GetLinkUp(void);
+
 #endif /* __BMS_SIM_H */

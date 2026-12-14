@@ -36,6 +36,7 @@ static int16_t  s_tempC10[BMS_TEMP_MAX];
 static float    s_socF = 80.0f;
 static uint8_t  s_mosChgReq = 1U;
 static uint8_t  s_mosDsgReq = 1U;
+static uint8_t  s_linkUp = 1U;      /* 链路模拟：0=停止发布，给 OFFLINE 报警做用例 */
 static uint16_t s_lastFlags;
 static osTimerId_t s_timer;
 
@@ -170,6 +171,13 @@ static void BmsSim_Recalc(void)
 static void BmsSim_TimerCb(void *argument)
 {
     (void)argument;
+
+    /* 链路模拟断开：整帧不发布，g_bmsData 停在最后一帧、updateSeq 停走，
+     * 3s 后 AlarmMgr 判 ALM_BMS_OFFLINE —— 与真板拔掉 485 线走同一条判定路径 */
+    if (s_linkUp == 0U)
+    {
+        return;
+    }
     BmsSim_Recalc();
 }
 
@@ -195,6 +203,7 @@ void BmsSim_Init(void)
     s_socF = 80.0f;
     s_mosChgReq = 1U;
     s_mosDsgReq = 1U;
+    s_linkUp = 1U;
     s_lastFlags = 0U;
 
     BmsSim_Recalc();
@@ -293,4 +302,26 @@ void BmsSim_SetMos(uint8_t chg, uint8_t dsg)
 {
     s_mosChgReq = (chg != 0U) ? 1U : 0U;
     s_mosDsgReq = (dsg != 0U) ? 1U : 0U;
+}
+
+/**
+  * 功    能：模拟通信链路通/断
+  * 参    数：up  0=断开（停止发布）；非 0=恢复
+  * 返 回 值：无
+  * 补    充：断开只是"不再产生新帧"，已有快照保持原样，
+  *            这样读到的是最后一帧正常数据，正是真板掉线的表现
+  */
+void BmsSim_SetLinkUp(uint8_t up)
+{
+    s_linkUp = (up != 0U) ? 1U : 0U;
+}
+
+/**
+  * 功    能：查询链路模拟状态
+  * 参    数：无
+  * 返 回 值：1=通，0=断
+  */
+uint8_t BmsSim_GetLinkUp(void)
+{
+    return s_linkUp;
 }
