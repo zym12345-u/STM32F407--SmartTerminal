@@ -117,7 +117,7 @@ static void BmsRefreshTimerCb(lv_timer_t *timer)
         if ((d.protectFlags & BMS_PF_OC) != 0U) p += snprintf(&buf[p], sizeof(buf) - (size_t)p, " OC");
         if ((d.protectFlags & BMS_PF_OT) != 0U) p += snprintf(&buf[p], sizeof(buf) - (size_t)p, " OT");
         if ((d.protectFlags & BMS_PF_UT) != 0U) p += snprintf(&buf[p], sizeof(buf) - (size_t)p, " UT");
-        if ((d.protectFlags & BMS_PF_IMBALANCE) != 0U) p += snprintf(&buf[p], sizeof(buf) - (size_t)p, " IMB");
+        if ((d.protectFlags & BMS_PF_IMBALANCE) != 0U) (void)snprintf(&buf[p], sizeof(buf) - (size_t)p, " IMB");
         lv_obj_set_style_text_color(s_alarmVal, COLOR_ACCENT_TEMP, 0);
     }
     lv_label_set_text(s_alarmVal, buf);

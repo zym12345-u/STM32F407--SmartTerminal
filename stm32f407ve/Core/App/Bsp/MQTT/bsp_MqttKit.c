@@ -224,7 +224,6 @@ uint32_t MqttKit_BuildConnect(uint8_t *buf, uint32_t cap,
     KitWriter_t w;
     uint32_t idLen;
     uint32_t willTopicLen = 0U;
-    uint32_t willPayLen   = 0U;
     uint32_t remain;
     uint8_t  flags = 0x02U;             /* bit1=clean session */
 
@@ -242,6 +241,8 @@ uint32_t MqttKit_BuildConnect(uint8_t *buf, uint32_t cap,
     remain = 10U + 2U + idLen;
     if ((willTopic != NULL) && (willPayload != NULL))
     {
+        uint32_t willPayLen;
+
         willTopicLen = (uint32_t)strlen(willTopic);
         willPayLen   = (uint32_t)strlen(willPayload);
         if ((willTopicLen == 0U) || (willTopicLen > 65535U) || (willPayLen > 65535U))
