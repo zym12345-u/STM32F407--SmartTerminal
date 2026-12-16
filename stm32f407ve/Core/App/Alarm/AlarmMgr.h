@@ -30,6 +30,18 @@ const char *Alarm_Name(uint16_t code);
 /* 按报警集合算最高等级，GUI 用它决定颜色 */
 uint8_t Alarm_LevelOfMask(uint16_t mask);
 
+/* 按报警集合算联锁动作（ALM_INHIBIT_*）：严重报警 → 禁充/禁放 */
+uint8_t Alarm_InterlockOfMask(uint16_t mask);
+
+/* 按报警集合算等价的 protectFlags 位（BMS_PF_*）；无对应保护位的报警返回 0 位 */
+uint16_t Alarm_ProtectMaskOf(uint16_t mask);
+
+/* 按报警集合取最高优先级的 DTC（CRITICAL 先于 WARNING，表顺序为准） */
+uint16_t Alarm_PrimaryDtc(uint16_t mask);
+
+/* 单个报警位对应的 DTC 码；未识别返回 DTC_NONE */
+uint16_t Alarm_DtcOf(uint16_t code);
+
 /* 统计集合里活动报警的个数 */
 uint8_t Alarm_Count(uint16_t mask);
 

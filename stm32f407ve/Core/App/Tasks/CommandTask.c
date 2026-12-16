@@ -100,9 +100,10 @@ static void Command_HandleBms(const char *arg)
 
     /*报警快照单独一行：回归脚本靠 alm= 这一行做位判定，比解析异步 [ALM] 日志稳*/
     Alarm_GetSnapshot(&alm);
-    UART_Printf("[BMS] alm=0x%04X unack=0x%04X lv=%u\r\n",
+    UART_Printf("[BMS] alm=0x%04X unack=0x%04X lv=%u il=0x%02X dtc=0x%04X\r\n",
                 (unsigned)alm.activeMask, (unsigned)alm.unackedMask,
-                (unsigned)alm.highestLevel);
+                (unsigned)alm.highestLevel, (unsigned)alm.interlockMask,
+                (unsigned)alm.primaryDtc);
 #if BMS_SOURCE_RS485
     UART_Printf("[BMS] seq=%u src=RS485 (link sim n/a)\r\n", (unsigned)d.updateSeq);
 #else

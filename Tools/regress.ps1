@@ -127,8 +127,8 @@ function Emu-UpdateAlarms {
 
     $act = Emu-EvalBit $act 0x0001 (($max -gt 4200) -or (($pf -band 0x0001) -ne 0)) `
                                    (($max -lt 4150) -and (($pf -band 0x0001) -eq 0))
-    $act = Emu-EvalBit $act 0x0002 (($min -lt 2500) -or (($pf -band 0x0002) -ne 0)) `
-                                   (($min -gt 2600) -and (($pf -band 0x0002) -eq 0))
+    $act = Emu-EvalBit $act 0x0002 (($min -lt 3100) -or (($pf -band 0x0002) -ne 0)) `
+                                   (($min -gt 3200) -and (($pf -band 0x0002) -eq 0))
     $act = Emu-EvalBit $act 0x0020 ($dv -gt 100) ($dv -lt 80)
 
     $tmax = ($s.Temp | Measure-Object -Maximum).Maximum
@@ -145,6 +145,27 @@ function Emu-UpdateAlarms {
 function Emu-LevelOf([int]$Mask) {
     if (($Mask -band 0x005F) -ne 0) { return 2 }   # OV/UV/OC/OT/UT/OFFLINE
     if ($Mask -ne 0) { return 1 }
+    return 0
+}
+
+# 联锁动作：与 AlarmMgr.c 的 s_policy 表一致
+function Emu-InterlockOf([int]$Mask) {
+    $il = 0
+    if (($Mask -band 0x0001) -ne 0) { $il = $il -bor 1 }   # OV: 禁充
+    if (($Mask -band 0x0002) -ne 0) { $il = $il -bor 2 }   # UV: 禁放
+    if (($Mask -band 0x001C) -ne 0) { $il = $il -bor 3 }   # OC/OT/UT: 禁充放
+    return $il
+}
+
+# 主 DTC：与 AlarmMgr.c 的表顺序一致（CRITICAL 先于 WARNING）
+function Emu-PrimaryDtc([int]$Mask) {
+    $map = @(
+        @(0x0001, 0x0101), @(0x0002, 0x0102), @(0x0004, 0x0103), @(0x0008, 0x0104),
+        @(0x0010, 0x0105), @(0x0040, 0x0201), @(0x0020, 0x0106), @(0x0080, 0x0301)
+    )
+    foreach ($m in $map) {
+        if (($Mask -band $m[0]) -ne 0) { return $m[1] }
+    }
     return 0
 }
 
@@ -168,6 +189,11 @@ function Emu-Status {
     $chg = 1; $dsg = 1
     if (($pf -band 0x001D) -ne 0) { $chg = 0 }   # OV|OC|OT|UT
     if (($pf -band 0x001E) -ne 0) { $dsg = 0 }   # UV|OC|OT|UT
+    # 软件联锁：活动严重报警提前禁止充/放
+    $almMask = [int]$s.Active
+    $il = Emu-InterlockOf $almMask
+    if (($il -band 1) -ne 0) { $chg = 0 }
+    if (($il -band 2) -ne 0) { $dsg = 0 }
     $bal = 0
     if ((($max - $min) -gt 30) -and ($s.Cur -lt 500)) {
         for ($i = 0; $i -lt 5; $i++) {
@@ -184,8 +210,8 @@ function Emu-Status {
                $s.Temp[0], $s.Temp[1], $chg, $dsg, $bal)
     $linkTxt = if ($s.Link) { "link-up" } else { "link-DOWN" }
     $lines += ("[BMS] seq={0} sim={1}" -f $s.Seq, $linkTxt)
-    $almMask = [int]$s.Active
-    $lines += ("[BMS] alm=0x{0:X4} unack=0x{0:X4} lv={1}" -f $almMask, (Emu-LevelOf $almMask))
+    $lines += ("[BMS] alm=0x{0:X4} unack=0x{0:X4} lv={1} il=0x{2:X2} dtc=0x{3:X4}" -f `
+               $almMask, (Emu-LevelOf $almMask), $il, (Emu-PrimaryDtc $almMask))
     return ($lines -join "`r`n")
 }
 
@@ -326,39 +352,43 @@ function Test-StepOutput {
 #   TimeoutMs 本步最长等待，默认取 DefaultTimeoutMs
 $script:Cases = @(
     @{
-        Id = "R01"; Name = "单体过压 - 报警置位并关充电 MOS"
+        Id = "R01"; Name = "单体过压 - 报警置位、禁充并给出 DTC"
         Steps = @(
-            @{ Cmd = "bms cell 1 4300"; Expect = @('cell 1 = 4300'); WaitMs = 700 },
-            @{ Cmd = "bms status"; Expect = @('chg=0', 'dsg=1'); PfSet = 0x0001; MaskSet = 0x0001 }
+            @{ Cmd = "bms cell 1 4300"; Expect = @('cell 1 = 4300'); WaitMs = 1000 },
+            @{ Cmd = "bms status"; Expect = @('chg=0', 'dsg=1', 'il=0x01', 'dtc=0x0101')
+               PfSet = 0x0001; MaskSet = 0x0001 }
         )
     },
     @{
         Id = "R02"; Name = "过压回差 - 4180 保持、4100 才清除"
         Steps = @(
-            @{ Cmd = "bms cell 1 4300"; WaitMs = 700 },
+            @{ Cmd = "bms cell 1 4300"; WaitMs = 1000 },
             @{ Cmd = "bms status"; MaskSet = 0x0001 },
-            @{ Cmd = "bms cell 1 4180"; WaitMs = 700 },
-            @{ Cmd = "bms status"; MaskSet = 0x0001; PfClear = 0x0001 },
-            @{ Cmd = "bms cell 1 4100"; WaitMs = 700 },
-            @{ Cmd = "bms status"; MaskClear = 0x0001 }
+            @{ Cmd = "bms cell 1 4180"; WaitMs = 1000 },
+            @{ Cmd = "bms status"; MaskSet = 0x0001; PfClear = 0x0001; Expect = @('il=0x01') },
+            @{ Cmd = "bms cell 1 4100"; WaitMs = 1000 },
+            @{ Cmd = "bms status"; MaskClear = 0x0001; Expect = @('il=0x00') }
         )
     },
     @{
-        Id = "R03"; Name = "单体欠压 - 保护位带动报警并开放电"
+        Id = "R03"; Name = "单体欠压 - 软件联锁禁放先于 AFE 硬保护"
         Steps = @(
+            @{ Cmd = "bms cell 1 3050"; Expect = @('cell 1 = 3050'); WaitMs = 1000 },
+            @{ Cmd = "bms status"; Expect = @('chg=1', 'dsg=0', 'il=0x02', 'dtc=0x0102')
+               PfClear = 0x0002; MaskSet = 0x0002 },
             @{ Cmd = "bms cell 1 2900"; Expect = @('cell 1 = 2900'); WaitMs = 700 },
             @{ Cmd = "bms status"; Expect = @('chg=1', 'dsg=0'); PfSet = 0x0002; MaskSet = 0x0002 }
         )
     },
     @{
-        Id = "R04"; Name = "过温与低温"
+        Id = "R04"; Name = "过温与低温 - 联锁禁充放"
         Steps = @(
-            @{ Cmd = "bms temp 1 600"; WaitMs = 700 },
-            @{ Cmd = "bms status"; MaskSet = 0x0008 },
-            @{ Cmd = "bms temp 1 -50"; WaitMs = 700 },
-            @{ Cmd = "bms status"; MaskSet = 0x0010; MaskClear = 0x0008 },
-            @{ Cmd = "bms temp 1 250"; WaitMs = 700 },
-            @{ Cmd = "bms status"; MaskClear = 0x0010 }
+            @{ Cmd = "bms temp 1 600"; WaitMs = 1000 },
+            @{ Cmd = "bms status"; Expect = @('il=0x03', 'dtc=0x0104'); MaskSet = 0x0008 },
+            @{ Cmd = "bms temp 1 -50"; WaitMs = 1000 },
+            @{ Cmd = "bms status"; Expect = @('il=0x03', 'dtc=0x0105'); MaskSet = 0x0010; MaskClear = 0x0008 },
+            @{ Cmd = "bms temp 1 250"; WaitMs = 1000 },
+            @{ Cmd = "bms status"; Expect = @('il=0x00'); MaskClear = 0x0010 }
         )
     },
     @{
@@ -366,23 +396,24 @@ $script:Cases = @(
         Steps = @(
             @{ Cmd = "bms cell 1 3800"; WaitMs = 400 },
             @{ Cmd = "bms cell 2 3600"; WaitMs = 700 },
-            @{ Cmd = "bms status"; Expect = @('chg=1', 'dsg=1'); MaskSet = 0x0020; NotExpect = @('bal=0x00') }
+            @{ Cmd = "bms status"; Expect = @('chg=1', 'dsg=1', 'il=0x00'); MaskSet = 0x0020; NotExpect = @('bal=0x00') }
         )
     },
     @{
-        Id = "R06"; Name = "过流两级 - 6000 只报警、12000 才关断"
+        Id = "R06"; Name = "过流联锁 - 6000 软件联锁禁充放、12000 AFE 硬保护"
         Steps = @(
-            @{ Cmd = "bms cur 6000"; WaitMs = 700 },
-            @{ Cmd = "bms status"; Expect = @('pf=0x0000', 'chg=1', 'dsg=1'); MaskSet = 0x0004 },
+            @{ Cmd = "bms cur 6000"; WaitMs = 1000 },
+            @{ Cmd = "bms status"; Expect = @('pf=0x0000', 'chg=0', 'dsg=0', 'il=0x03', 'dtc=0x0103')
+               MaskSet = 0x0004 },
             @{ Cmd = "bms cur 12000"; WaitMs = 700 },
-            @{ Cmd = "bms status"; Expect = @('pf=0x0004', 'chg=0', 'dsg=0'); MaskSet = 0x0004 }
+            @{ Cmd = "bms status"; Expect = @('chg=0', 'dsg=0', 'il=0x03'); PfSet = 0x0004; MaskSet = 0x0004 }
         )
     },
     @{
         Id = "R10"; Name = "链路断开 - 3s 后 OFFLINE 且清数值报警"
         Steps = @(
             @{ Cmd = "bms link 0"; Expect = @('link = DOWN'); WaitMs = 3500 },
-            @{ Cmd = "bms status"; Expect = @('link-DOWN'); MaskSet = 0x0040
+            @{ Cmd = "bms status"; Expect = @('link-DOWN', 'il=0x00'); MaskSet = 0x0040
                MaskClear = @(0x0001, 0x0002, 0x0004, 0x0008, 0x0010, 0x0020) }
         )
     },
@@ -392,7 +423,7 @@ $script:Cases = @(
             @{ Cmd = "bms link 0"; Expect = @('link = DOWN'); WaitMs = 3500 },
             @{ Cmd = "bms status"; MaskSet = 0x0040 },
             @{ Cmd = "bms link 1"; Expect = @('link = up'); WaitMs = 800 },
-            @{ Cmd = "bms status"; Expect = @('link-up'); MaskClear = 0x0040 }
+            @{ Cmd = "bms status"; Expect = @('link-up', 'il=0x00'); MaskClear = 0x0040 }
         )
     }
 )

@@ -22,19 +22,46 @@
 #define ALM_POLL_MS          500U   /* 必须与 MonitorTask 的调用周期一致 */
 #define ALM_LINK_TIMEOUT_MS  3000U  /* 连续 3s 没有新帧判链路断开 */
 
-/* 回差阈值：置位用 HI，清除用 LO，中间是死区 */
-#define ALM_CELL_OV_HI_MV    4200U
-#define ALM_CELL_OV_LO_MV    4150U
-#define ALM_CELL_UV_HI_MV    2500U  /* 低于此值置位 */
-#define ALM_CELL_UV_LO_MV    2600U  /* 高于此值清除 */
-#define ALM_CELL_DV_HI_MV    100U
-#define ALM_CELL_DV_LO_MV    80U
-#define ALM_TEMP_OT_HI_C10   550    /* 55.0℃ */
-#define ALM_TEMP_OT_LO_C10   500    /* 50.0℃ */
-#define ALM_TEMP_UT_HI_C10   0      /* 0.0℃ */
-#define ALM_TEMP_UT_LO_C10   30     /* 3.0℃ */
-#define ALM_CURR_OC_HI_MA    5000   /* 2Ah 包约 2.5C，按需改 */
-#define ALM_CURR_OC_LO_MA    4500
+/* 回差阈值：SET=置位阈值，CLR=清除阈值，中间是死区。
+ * 软件联锁线（本文件）不晚于 BmsSim 的 AFE 硬保护线；两者关系见
+ * 对话文件/08_规格/报警联锁与编码统一_规格_2026-12-16/spec.md */
+#define ALM_CELL_OV_SET_MV   4200U
+#define ALM_CELL_OV_CLR_MV   4150U
+#define ALM_CELL_UV_SET_MV   3100U  /* 低于此值置位；BmsSim 硬保护在 3000mV */
+#define ALM_CELL_UV_CLR_MV   3200U  /* 高于此值清除 */
+#define ALM_CELL_DV_SET_MV   100U
+#define ALM_CELL_DV_CLR_MV   80U
+#define ALM_TEMP_OT_SET_C10  550    /* 55.0℃ */
+#define ALM_TEMP_OT_CLR_C10  500    /* 50.0℃ */
+#define ALM_TEMP_UT_SET_C10  0      /* 0.0℃；BmsSim 硬保护在 -10.0℃ */
+#define ALM_TEMP_UT_CLR_C10  30     /* 3.0℃ */
+#define ALM_CURR_OC_SET_MA   5000   /* 2Ah 包约 2.5C，按需改；BmsSim 硬保护 10000/8000mA */
+#define ALM_CURR_OC_CLR_MA   4500
+
+/* 报警策略表：报警码 / protectFlags / DTC / 等级 / 联锁动作 的唯一事实来源 */
+typedef struct
+{
+    uint16_t    code;       /* ALM_* 单个报警位 */
+    uint16_t    protect;    /* 对应的 BMS_PF_* 位；0=无对应保护位 */
+    uint16_t    dtc;        /* DTC_* 对外稳定编码 */
+    uint8_t     level;      /* AlarmLevel_t */
+    uint8_t     inhibit;    /* ALM_INHIBIT_* 联锁动作 */
+    const char *name;       /* GUI / 日志短名 */
+} AlarmPolicy_t;
+
+/* 顺序即优先级：CRITICAL 在前，primaryDtc 取第一个命中项 */
+static const AlarmPolicy_t s_policy[] =
+{
+    { ALM_BMS_OV,        BMS_PF_OV,        DTC_BMS_OV,        ALM_LV_CRITICAL, ALM_INHIBIT_CHG,  "OV"      },
+    { ALM_BMS_UV,        BMS_PF_UV,        DTC_BMS_UV,        ALM_LV_CRITICAL, ALM_INHIBIT_DSG,  "UV"      },
+    { ALM_BMS_OC,        BMS_PF_OC,        DTC_BMS_OC,        ALM_LV_CRITICAL, ALM_INHIBIT_BOTH, "OC"      },
+    { ALM_BMS_OT,        BMS_PF_OT,        DTC_BMS_OT,        ALM_LV_CRITICAL, ALM_INHIBIT_BOTH, "OT"      },
+    { ALM_BMS_UT,        BMS_PF_UT,        DTC_BMS_UT,        ALM_LV_CRITICAL, ALM_INHIBIT_BOTH, "UT"      },
+    { ALM_BMS_OFFLINE,   0U,               DTC_BMS_OFFLINE,   ALM_LV_CRITICAL, ALM_INHIBIT_NONE, "OFFLINE" },
+    { ALM_BMS_IMBALANCE, BMS_PF_IMBALANCE, DTC_BMS_IMBALANCE, ALM_LV_WARNING,  ALM_INHIBIT_NONE, "IMB"     },
+    { ALM_SENSOR_FAULT,  0U,               DTC_SENSOR_FAULT,  ALM_LV_WARNING,  ALM_INHIBIT_NONE, "SENSOR"  }
+};
+#define ALARM_POLICY_N  (sizeof(s_policy) / sizeof(s_policy[0]))
 
 static uint16_t s_active;           /* 当前活动报警 */
 static uint16_t s_acked;            /* 已确认位，仅对活动位有意义 */
@@ -78,18 +105,101 @@ static void Alarm_EvalBit(uint16_t *act, uint16_t code, uint8_t setNow, uint8_t 
   */
 uint8_t Alarm_LevelOfMask(uint16_t mask)
 {
-    uint16_t critical = (uint16_t)(ALM_BMS_OV | ALM_BMS_UV | ALM_BMS_OC |
-                                   ALM_BMS_OT | ALM_BMS_UT | ALM_BMS_OFFLINE);
+    uint8_t i;
+    uint8_t hasWarn = 0U;
 
-    if ((mask & critical) != 0U)
+    for (i = 0U; i < ALARM_POLICY_N; i++)
     {
-        return (uint8_t)ALM_LV_CRITICAL;
+        if ((mask & s_policy[i].code) == 0U)
+        {
+            continue;
+        }
+        if (s_policy[i].level == (uint8_t)ALM_LV_CRITICAL)
+        {
+            return (uint8_t)ALM_LV_CRITICAL;
+        }
+        hasWarn = 1U;
     }
-    if (mask != 0U)
+    return (hasWarn != 0U) ? (uint8_t)ALM_LV_WARNING : (uint8_t)ALM_LV_NONE;
+}
+
+/**
+  * 功    能：按报警集合算联锁动作：严重报警 → 禁充/禁放
+  * 参    数：mask  报警集合
+  * 返 回 值：ALM_INHIBIT_* 位组合
+  */
+uint8_t Alarm_InterlockOfMask(uint16_t mask)
+{
+    uint8_t i;
+    uint8_t inh = ALM_INHIBIT_NONE;
+
+    for (i = 0U; i < ALARM_POLICY_N; i++)
     {
-        return (uint8_t)ALM_LV_WARNING;
+        if ((mask & s_policy[i].code) != 0U)
+        {
+            inh = (uint8_t)(inh | s_policy[i].inhibit);
+        }
     }
-    return (uint8_t)ALM_LV_NONE;
+    return inh;
+}
+
+/**
+  * 功    能：按报警集合算等价的 protectFlags 位
+  * 参    数：mask  报警集合
+  * 返 回 值：BMS_PF_* 位组合；OFFLINE/SENSOR_FAULT 无对应保护位
+  */
+uint16_t Alarm_ProtectMaskOf(uint16_t mask)
+{
+    uint8_t  i;
+    uint16_t pf = 0U;
+
+    for (i = 0U; i < ALARM_POLICY_N; i++)
+    {
+        if ((mask & s_policy[i].code) != 0U)
+        {
+            pf = (uint16_t)(pf | s_policy[i].protect);
+        }
+    }
+    return pf;
+}
+
+/**
+  * 功    能：按报警集合取最高优先级的 DTC
+  * 参    数：mask  报警集合
+  * 返 回 值：表中第一个命中的 DTC；无活动报警返回 DTC_NONE
+  * 补    充：表按 CRITICAL 在前排序，所以"第一个"就是最高优先级
+  */
+uint16_t Alarm_PrimaryDtc(uint16_t mask)
+{
+    uint8_t i;
+
+    for (i = 0U; i < ALARM_POLICY_N; i++)
+    {
+        if ((mask & s_policy[i].code) != 0U)
+        {
+            return s_policy[i].dtc;
+        }
+    }
+    return DTC_NONE;
+}
+
+/**
+  * 功    能：按单个报警位查 DTC
+  * 参    数：code  单个 ALM_* 位
+  * 返 回 值：DTC_*；未识别返回 DTC_NONE
+  */
+uint16_t Alarm_DtcOf(uint16_t code)
+{
+    uint8_t i;
+
+    for (i = 0U; i < ALARM_POLICY_N; i++)
+    {
+        if (s_policy[i].code == code)
+        {
+            return s_policy[i].dtc;
+        }
+    }
+    return DTC_NONE;
 }
 
 /**
@@ -194,31 +304,31 @@ void Alarm_Poll(void)
         }
 
         /* 阈值判定与 protectFlags 取"或"：真板给出保护位时以它为准，不给也能靠数值判 */
-        ovSet = (uint8_t)((vmax > ALM_CELL_OV_HI_MV) || ((b.protectFlags & BMS_PF_OV) != 0U));
-        ovClr = (uint8_t)((vmax < ALM_CELL_OV_LO_MV) && ((b.protectFlags & BMS_PF_OV) == 0U));
-        uvSet = (uint8_t)((vmin < ALM_CELL_UV_HI_MV) || ((b.protectFlags & BMS_PF_UV) != 0U));
-        uvClr = (uint8_t)((vmin > ALM_CELL_UV_LO_MV) && ((b.protectFlags & BMS_PF_UV) == 0U));
+        ovSet = (uint8_t)((vmax > ALM_CELL_OV_SET_MV) || ((b.protectFlags & BMS_PF_OV) != 0U));
+        ovClr = (uint8_t)((vmax < ALM_CELL_OV_CLR_MV) && ((b.protectFlags & BMS_PF_OV) == 0U));
+        uvSet = (uint8_t)((vmin < ALM_CELL_UV_SET_MV) || ((b.protectFlags & BMS_PF_UV) != 0U));
+        uvClr = (uint8_t)((vmin > ALM_CELL_UV_CLR_MV) && ((b.protectFlags & BMS_PF_UV) == 0U));
 
         Alarm_EvalBit(&act, ALM_BMS_OV, ovSet, ovClr);
         Alarm_EvalBit(&act, ALM_BMS_UV, uvSet, uvClr);
         Alarm_EvalBit(&act, ALM_BMS_IMBALANCE,
-                      (uint8_t)(dv > ALM_CELL_DV_HI_MV),
-                      (uint8_t)(dv < ALM_CELL_DV_LO_MV));
+                      (uint8_t)(dv > ALM_CELL_DV_SET_MV),
+                      (uint8_t)(dv < ALM_CELL_DV_CLR_MV));
 
         if (tempCount > 0U)
         {
             Alarm_EvalBit(&act, ALM_BMS_OT,
-                          (uint8_t)(tmax > ALM_TEMP_OT_HI_C10),
-                          (uint8_t)(tmax < ALM_TEMP_OT_LO_C10));
+                          (uint8_t)(tmax > ALM_TEMP_OT_SET_C10),
+                          (uint8_t)(tmax < ALM_TEMP_OT_CLR_C10));
             Alarm_EvalBit(&act, ALM_BMS_UT,
-                          (uint8_t)(tmin < ALM_TEMP_UT_HI_C10),
-                          (uint8_t)(tmin > ALM_TEMP_UT_LO_C10));
+                          (uint8_t)(tmin < ALM_TEMP_UT_SET_C10),
+                          (uint8_t)(tmin > ALM_TEMP_UT_CLR_C10));
         }
 
         iabs = (b.currentMa >= 0) ? b.currentMa : -b.currentMa;
         Alarm_EvalBit(&act, ALM_BMS_OC,
-                      (uint8_t)(iabs > ALM_CURR_OC_HI_MA),
-                      (uint8_t)(iabs < ALM_CURR_OC_LO_MA));
+                      (uint8_t)(iabs > ALM_CURR_OC_SET_MA),
+                      (uint8_t)(iabs < ALM_CURR_OC_CLR_MA));
     }
     else
     {
@@ -281,12 +391,18 @@ void Alarm_AckAll(void)
   */
 void Alarm_GetSnapshot(AlarmSnapshot_t *out)
 {
+    uint16_t act;
+
     taskENTER_CRITICAL();
-    out->activeMask = s_active;
-    out->unackedMask = (uint16_t)(s_active & (uint16_t)~s_acked);
-    out->highestLevel = Alarm_LevelOfMask(s_active);
+    act = s_active;
+    out->unackedMask = (uint16_t)(act & (uint16_t)~s_acked);
     out->seq = s_seq;
     taskEXIT_CRITICAL();
+
+    out->activeMask = act;
+    out->highestLevel = Alarm_LevelOfMask(act);
+    out->interlockMask = Alarm_InterlockOfMask(act);
+    out->primaryDtc = Alarm_PrimaryDtc(act);
 }
 
 /**
@@ -297,18 +413,16 @@ void Alarm_GetSnapshot(AlarmSnapshot_t *out)
   */
 const char *Alarm_Name(uint16_t code)
 {
-    switch (code)
+    uint8_t i;
+
+    for (i = 0U; i < ALARM_POLICY_N; i++)
     {
-        case ALM_BMS_OV:         return "OV";
-        case ALM_BMS_UV:         return "UV";
-        case ALM_BMS_OC:         return "OC";
-        case ALM_BMS_OT:         return "OT";
-        case ALM_BMS_UT:         return "UT";
-        case ALM_BMS_IMBALANCE:  return "IMB";
-        case ALM_BMS_OFFLINE:    return "OFFLINE";
-        case ALM_SENSOR_FAULT:   return "SENSOR";
-        default:                 return "ALM";
+        if (s_policy[i].code == code)
+        {
+            return s_policy[i].name;
+        }
     }
+    return "ALM";
 }
 
 /**

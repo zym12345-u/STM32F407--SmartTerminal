@@ -57,6 +57,8 @@
  * 0x0031       报警未确认 RO    ALM_* 位组合
  * 0x0032       报警最高级 RO    0=无 1=告警 2=严重
  * 0x0033       报警确认   WO    写 1 = 全部确认（读回 0）
+ * 0x0034       联锁禁止位 RO    bit0=禁充 bit1=禁放（ALM_INHIBIT_*）
+ * 0x0035       主 DTC     RO    最高优先级活动报警的 DTC，0=无
  */
 /*按空闲整缓冲一次取完，需主站遵守帧间隔 >= 3.5T；01/05 线圈与 04 输入寄存器未实现，LED 用保持寄存器*/
 #include <stdint.h>
@@ -83,7 +85,7 @@ extern osMessageQueueId_t LEDQueueHandle;
 /*参数定义*/
 #define MB_SLAVE_ADDR           1U      /*本从站地址*/
 #define MB_FRAME_MAX            256U    /*一帧最长 256 字节*/
-#define MB_REG_MAP_END          0x0034U /*有效寄存器区间 [0, 0x0034)*/
+#define MB_REG_MAP_END          0x0036U /*有效寄存器区间 [0, 0x0036)*/
 #define MB_REG_GREEN            0x0010U /*绿灯寄存器地址*/
 #define MB_REG_BLUE             0x0011U /*蓝灯寄存器地址*/
 #define MB_REG_ALM_ACK          0x0033U /*报警确认命令：写 1 全部确认*/
@@ -217,6 +219,18 @@ static uint16_t MB_RegRead(uint16_t reg)
         }
         case 0x0033U:   /*报警确认命令，只写不读*/
             return 0U;
+        case 0x0034U:   /*联锁禁止位 bit0=禁充 bit1=禁放*/
+        {
+            AlarmSnapshot_t a;
+            Alarm_GetSnapshot(&a);
+            return (uint16_t)a.interlockMask;
+        }
+        case 0x0035U:   /*主 DTC：最高优先级活动报警的 DTC，0=无*/
+        {
+            AlarmSnapshot_t a;
+            Alarm_GetSnapshot(&a);
+            return a.primaryDtc;
+        }
         default:        /*保留区间，读 0xFFFF*/
             return 0xFFFFU;
     }

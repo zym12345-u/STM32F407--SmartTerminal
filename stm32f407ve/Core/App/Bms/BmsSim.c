@@ -9,6 +9,7 @@
 
 #include "BmsData.h"
 #include "BmsSim.h"
+#include "AlarmMgr.h"      /* P1-3 联锁：读报警快照的 interlockMask */
 #include "usart.h"
 #include <string.h>
 
@@ -56,6 +57,8 @@ static void BmsSim_Recalc(void)
     uint8_t  balance = 0U;
     uint8_t  chg;
     uint8_t  dsg;
+    uint8_t  inhibit;
+    AlarmSnapshot_t alm;
 
     for (i = 0U; i < s_cellCount; i++)
     {
@@ -106,6 +109,14 @@ static void BmsSim_Recalc(void)
     dsg = s_mosDsgReq;
     if ((flags & (BMS_PF_OV | BMS_PF_OC | BMS_PF_OT | BMS_PF_UT)) != 0U) chg = 0U;
     if ((flags & (BMS_PF_UV | BMS_PF_OC | BMS_PF_OT | BMS_PF_UT)) != 0U) dsg = 0U;
+
+    /* 软件联锁（P1-3）：严重报警按映射表提前禁止充/放，BmsSim 用它拉低 MOS 输出。
+     * 与上面 AFE 硬保护是两道防线：联锁阈值更早，硬保护是最后一道。
+     * 真板模式下 BMS 板自己执行保护；F407 的联锁位经 Modbus 0x0034 对外输出。 */
+    Alarm_GetSnapshot(&alm);
+    inhibit = alm.interlockMask;
+    if ((inhibit & ALM_INHIBIT_CHG) != 0U) chg = 0U;
+    if ((inhibit & ALM_INHIBIT_DSG) != 0U) dsg = 0U;
 
     /* SOC 安时积分：放电减少、充电增加，容量按 5Ah 估算 */
     s_socF -= ((float)s_currentMa * ((float)BMS_SIM_PERIOD_MS / 1000.0f)
