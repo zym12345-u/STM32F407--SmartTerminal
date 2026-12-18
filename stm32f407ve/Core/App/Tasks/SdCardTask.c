@@ -11,6 +11,7 @@
 #include "bsp_SDCard.h"
 #include "bsp_LogFile.h"
 #include "bsp_History.h"
+#include "AlarmEvent.h"     /*P1-5 报警事件落盘：ALM.CSV*/
 #include "comm_log.h"
 #include "sdio.h"
 #include "usart.h"
@@ -169,12 +170,17 @@ static void StartSdCardTask(void *argument)
     /*历史数据 CSV：10s 一行，与日志共用本任务，互不抢占*/
     (void)History_Init();
 
+    /*报警事件 CSV：置位/清除/确认事件；事件队列已在 freertos.c 建好*/
+    (void)AlarmEvent_Start();
+
     for (;;)
     {
         /*低优先级消费日志队列：写卡慢也只影响本任务，不挡 GUI/WiFi*/
         LogFile_TaskRun();
         /*历史数据：到 10s 才真正写卡，其余轮次几乎零开销*/
         History_TaskRun();
+        /*报警事件：队列里有才写 ALM.CSV，写完立即 flush*/
+        AlarmEvent_TaskRun();
         /*通信日志导出：GUI 长按 CLR / 串口 comm dump 置标志，这里落盘*/
         CommDump_TaskRun();
         /*串口取文件：file ls / file cat 置标志，这里读卡并直发串口*/

@@ -16,7 +16,8 @@ static const char *const s_roleName[STOR_ROLE_N] =
 {
     "LOG",
     "HIST",
-    "CFG"
+    "CFG",
+    "EVT"
 };
 
 /**
@@ -52,7 +53,7 @@ const StorSink_t *Storage_Get(StorRole_t role)
 /**
   * 功    能：取角色短名，串口日志用
   * 参    数：role  角色
-  * 返 回 值："LOG"/"HIST"/"CFG"；越界返回 "?"
+  * 返 回 值："LOG"/"HIST"/"CFG"/"EVT"；越界返回 "?"
   */
 const char *Storage_RoleName(StorRole_t role)
 {

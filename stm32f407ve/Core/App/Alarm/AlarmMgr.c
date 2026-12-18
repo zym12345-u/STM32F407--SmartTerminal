@@ -15,6 +15,7 @@
 #include "task.h"
 
 #include "AlarmMgr.h"
+#include "AlarmEvent.h"     /*P1-5 报警事件落盘（SET/CLR/ACK 写 ALM.CSV）*/
 #include "BmsData.h"
 #include "SensorData.h"
 #include "usart.h"
@@ -356,9 +357,24 @@ void Alarm_Poll(void)
 
     if ((setBits != 0U) || (clrBits != 0U))
     {
+        AlarmSnapshot_t snap;
+
+        Alarm_GetSnapshot(&snap);
         UART_Printf("[ALM] +0x%04X -0x%04X active=0x%04X lv=%u\r\n",
                     (unsigned)setBits, (unsigned)clrBits,
-                    (unsigned)s_active, (unsigned)Alarm_LevelOfMask(s_active));
+                    (unsigned)snap.activeMask, (unsigned)snap.highestLevel);
+
+        /* 事件落盘：先 SET 后 CLR，与串口行顺序一致；队列满只丢事件不阻塞报警 */
+        if (setBits != 0U)
+        {
+            AlarmEvent_Push(ALM_EVT_SET, setBits, snap.activeMask,
+                            snap.unackedMask, snap.highestLevel);
+        }
+        if (clrBits != 0U)
+        {
+            AlarmEvent_Push(ALM_EVT_CLR, clrBits, snap.activeMask,
+                            snap.unackedMask, snap.highestLevel);
+        }
     }
 }
 
@@ -366,12 +382,28 @@ void Alarm_Poll(void)
   * 功    能：确认指定报警，只清未确认标志，不影响仍存在的报警
   * 参    数：mask  要确认的报警位
   * 返 回 值：无
+  * 补    充：只有真的清掉了未确认位才打印/记事件，重复确认同一批报警不刷日志
   */
 void Alarm_Ack(uint16_t mask)
 {
+    uint16_t newly;
+
     taskENTER_CRITICAL();
+    newly = (uint16_t)(s_active & mask & (uint16_t)~s_acked);
     s_acked |= (uint16_t)(s_active & mask);
     taskEXIT_CRITICAL();
+
+    if (newly != 0U)
+    {
+        AlarmSnapshot_t snap;
+
+        Alarm_GetSnapshot(&snap);
+        UART_Printf("[ALM] ACK 0x%04X active=0x%04X unack=0x%04X\r\n",
+                    (unsigned)newly, (unsigned)snap.activeMask,
+                    (unsigned)snap.unackedMask);
+        AlarmEvent_Push(ALM_EVT_ACK, newly, snap.activeMask,
+                        snap.unackedMask, snap.highestLevel);
+    }
 }
 
 /**

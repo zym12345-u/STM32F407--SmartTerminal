@@ -62,6 +62,7 @@ typedef enum
     STOR_ROLE_LOG = 0,      /*LOG.TXT 运行日志*/
     STOR_ROLE_HISTORY,      /*HIST.CSV 传感器历史*/
     STOR_ROLE_CONFIG,       /*键值配置（现在走 24C02/LittleFS，预留）*/
+    STOR_ROLE_EVENT,        /*ALM.CSV 报警事件（置位/清除/确认）*/
     STOR_ROLE_N             /*角色个数，不是角色*/
 } StorRole_t;
 
@@ -83,7 +84,7 @@ const StorSink_t *Storage_Get(StorRole_t role);
 /**
   * 功    能：取角色短名，串口日志/调试用
   * 参    数：role  角色
-  * 返 回 值："LOG"/"HIST"/"CFG"；越界返回 "?"
+  * 返 回 值："LOG"/"HIST"/"CFG"/"EVT"；越界返回 "?"
   */
 const char *Storage_RoleName(StorRole_t role);
 

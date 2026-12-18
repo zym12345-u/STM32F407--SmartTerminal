@@ -757,6 +757,16 @@
               <FileType>5</FileType>
               <FilePath>../Core/App/Alarm/AlarmMgr.h</FilePath>
             </File>
+            <File>
+              <FileName>AlarmEvent.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/App/Alarm/AlarmEvent.c</FilePath>
+            </File>
+            <File>
+              <FileName>AlarmEvent.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>../Core/App/Alarm/AlarmEvent.h</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>

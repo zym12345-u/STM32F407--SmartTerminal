@@ -12,6 +12,7 @@
 #include "LEDType.h"
 #include "BmsData.h"
 #include "BmsSim.h"
+#include "AlarmMgr.h"       /*P1-5 遥测带报警快照 alm/almLv*/
 #include "bsp_SDCard.h"
 #include "WifiNet.h"
 #include "WifiTaskInternal.h"
@@ -419,6 +420,7 @@ void Wifi_PublishTelemetry(const ClockData_t *now)
     int       lux;
     int       n;
     BmsData_t bms;
+    AlarmSnapshot_t alm;
 
     if (now == NULL)
     {
@@ -426,6 +428,7 @@ void Wifi_PublishTelemetry(const ClockData_t *now)
     }
 
     Bms_GetSnapshot(&bms);
+    Alarm_GetSnapshot(&alm);
 
     t10 = Wifi_ToTenths(g_sensorData.temperature);
     h10 = Wifi_ToTenths(g_sensorData.humidity);
@@ -433,13 +436,15 @@ void Wifi_PublishTelemetry(const ClockData_t *now)
     Wifi_VerText(Wifi_CurVer(), fw, sizeof(fw));
 
     /*带 fw：远程端不用额外查询就能确认升级后的设备是否已跑在新版本上；
-     * 带 sd/sdkb：远程确认 TF 卡是否被识别及容量，便于 SDIO 联调期间免串口观察*/
+     * 带 sd/sdkb：远程确认 TF 卡是否被识别及容量，便于 SDIO 联调期间免串口观察；
+     * bms 字段：v=总压mV i=电流mA soc=% t1/t2=温度×10℃ st=状态机态 pf=保护位 dv=压差mV，
+     *           alm=活动报警位图 almLv=最高等级(0无/1告警/2严重)（P1-5 新增，与 Modbus 0x0030/0x0032 同口径）*/
     n = snprintf(json, sizeof(json),
                  "{\"temp\":%d.%d,\"humi\":%d.%d,\"lux\":%d,\"ok\":%u,"
                  "\"ts\":\"%04u-%02u-%02u %02u:%02u:%02u\",\"fw\":\"%s\","
                  "\"sd\":%u,\"sdkb\":%lu,"
                  "\"bms\":{\"v\":%u,\"i\":%ld,\"soc\":%u,\"t1\":%d,\"t2\":%d,"
-                 "\"st\":%u,\"pf\":%u,\"dv\":%u}}",
+                 "\"st\":%u,\"pf\":%u,\"dv\":%u,\"alm\":%u,\"almLv\":%u}}",
                  t10 / 10, ((t10 < 0) ? -t10 : t10) % 10,
                  h10 / 10, ((h10 < 0) ? -h10 : h10) % 10,
                  lux,
@@ -456,7 +461,9 @@ void Wifi_PublishTelemetry(const ClockData_t *now)
                  (int)bms.tempC10[1],
                  (unsigned)bms.state,
                  (unsigned)bms.protectFlags,
-                 (unsigned)bms.deltaMv);
+                 (unsigned)bms.deltaMv,
+                 (unsigned)alm.activeMask,
+                 (unsigned)alm.highestLevel);
 
     if (n > 0)
     {
