@@ -712,6 +712,11 @@
               <FileType>5</FileType>
               <FilePath>../Core/App/Types/AlarmData.h</FilePath>
             </File>
+            <File>
+              <FileName>BmsState.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>../Core/App/Types/BmsState.h</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -731,6 +736,11 @@
               <FileName>BmsProto.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/App/Bms/BmsProto.c</FilePath>
+            </File>
+            <File>
+              <FileName>BmsState.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/App/Bms/BmsState.c</FilePath>
             </File>
           </Files>
         </Group>

@@ -9,6 +9,7 @@
 
 #include "BmsData.h"
 #include "BmsSim.h"
+#include "BmsState.h"      /* P1-2 五态状态机：IDLE/CHARGE/DISCHARGE/PROTECT/RECOVER */
 #include "AlarmMgr.h"      /* P1-3 联锁：读报警快照的 interlockMask */
 #include "usart.h"
 #include <string.h>
@@ -58,6 +59,8 @@ static void BmsSim_Recalc(void)
     uint8_t  chg;
     uint8_t  dsg;
     uint8_t  inhibit;
+    uint8_t  faultActive;
+    uint8_t  st;
     AlarmSnapshot_t alm;
 
     for (i = 0U; i < s_cellCount; i++)
@@ -118,6 +121,20 @@ static void BmsSim_Recalc(void)
     if ((inhibit & ALM_INHIBIT_CHG) != 0U) chg = 0U;
     if ((inhibit & ALM_INHIBIT_DSG) != 0U) dsg = 0U;
 
+    /* 状态机（P1-2）：故障定义 = AFE 硬保护动作位（不含只告警的压差位）
+     * 或软件联锁动作位；故障优先于充放方向判定。 */
+    faultActive = (uint8_t)((((flags & (uint16_t)0x001FU) != 0U) ||
+                             (inhibit != ALM_INHIBIT_NONE)) ? 1U : 0U);
+    st = BmsState_Eval(faultActive, s_currentMa, (uint32_t)osKernelGetTickCount());
+
+    /* RECOVER 恢复观察期内保持 MOS 关断，等 2s 稳定期满回 IDLE 后下一拍再放开；
+     * 防止故障刚清除时带载/带充立刻把条件打回去造成反复打嗝 */
+    if (st == (uint8_t)BMS_ST_RECOVER)
+    {
+        chg = 0U;
+        dsg = 0U;
+    }
+
     /* SOC 安时积分：放电减少、充电增加，容量按 5Ah 估算 */
     s_socF -= ((float)s_currentMa * ((float)BMS_SIM_PERIOD_MS / 1000.0f)
                / 3600.0f / BMS_CAPACITY_MAH) * 100.0f;
@@ -145,24 +162,8 @@ static void BmsSim_Recalc(void)
     g_bmsData.balanceMask  = balance;
     g_bmsData.mosChg      = chg;
     g_bmsData.mosDsg      = dsg;
+    g_bmsData.state       = st;
     g_bmsData.updateSeq++;      /* 供报警管理判断"数据还在更新" */
-
-    if (flags != 0U)
-    {
-        g_bmsData.state = (uint8_t)BMS_ST_PROTECT;
-    }
-    else if (s_currentMa > 50)
-    {
-        g_bmsData.state = (uint8_t)BMS_ST_DISCHARGE;
-    }
-    else if (s_currentMa < -50)
-    {
-        g_bmsData.state = (uint8_t)BMS_ST_CHARGE;
-    }
-    else
-    {
-        g_bmsData.state = (uint8_t)BMS_ST_IDLE;
-    }
     taskEXIT_CRITICAL();
 
     /* 只在新故障出现时打印，避免 200ms 刷屏 */

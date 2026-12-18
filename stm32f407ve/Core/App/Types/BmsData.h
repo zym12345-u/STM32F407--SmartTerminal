@@ -10,13 +10,16 @@
 #define BMS_CELL_MAX        5U      /* 实际 BMS 为 5 串（SLMC607），仿真也按 5 串 */
 #define BMS_TEMP_MAX        2U
 
-/* BMS 状态，GUI/Modbus 上报用 */
+/* BMS 状态机五态（P1-2），GUI/Modbus/MQTT 上报用。
+ * 状态迁移规则与门限见 BmsState.c 文件头与
+ * 对话文件/08_规格/充放电状态机_规格_2026-12-16/spec.md */
 typedef enum
 {
-    BMS_ST_IDLE = 0,        /* 静置，电流接近 0 */
-    BMS_ST_CHARGE,          /* 充电，电流为负 */
-    BMS_ST_DISCHARGE,       /* 放电，电流为正 */
-    BMS_ST_PROTECT          /* 保护中，MOS 已关断 */
+    BMS_ST_IDLE = 0,        /* IDLE：静置，无故障且 |I| ≤ 50mA */
+    BMS_ST_CHARGE,          /* CHARGE（CHG）：充电，电流为负（< -50mA） */
+    BMS_ST_DISCHARGE,       /* DISCHARGE（DSG）：放电，电流为正（> +50mA） */
+    BMS_ST_PROTECT,         /* PROTECT：保护中（硬保护或软件联锁有效） */
+    BMS_ST_RECOVER          /* RECOVER：故障刚清除，稳定 2s 后回 IDLE */
 } BmsState_t;
 
 /* 保护标志位，按位组合 */

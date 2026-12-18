@@ -27,9 +27,11 @@
 
 #include "FreeRTOS.h"
 #include "task.h"
-
+#include "cmsis_os2.h"
+#include "AlarmMgr.h"      /* P1-3 软件联锁：真板模式的状态机故障源 */
 #include "BmsData.h"
 #include "BmsProto.h"
+#include "BmsState.h"
 #include "usart.h"
 
 #define BMS_FRAME_CELLS      5U      /* FUN=02 帧固定带 5 节（本板 5 串） */
@@ -78,6 +80,8 @@ static void BmsProto_Publish(const uint16_t *cells, uint16_t packMv, int16_t cur
     uint16_t maxMv = cells[0];
     uint16_t minMv = cells[0];
     uint8_t  i;
+    uint8_t  st;
+    AlarmSnapshot_t alm;
 
     for (i = 1U; i < BMS_FRAME_CELLS; i++)
     {
@@ -90,6 +94,13 @@ static void BmsProto_Publish(const uint16_t *cells, uint16_t packMv, int16_t cur
             minMv = cells[i];
         }
     }
+
+    /* 状态机（P1-2）：协议帧没有 protectFlags/MOS，故障源取软件联锁（AlarmMgr）；
+     * 与 BmsSim 共用同一状态机，真板/仿真状态语义一致 */
+    Alarm_GetSnapshot(&alm);
+    st = BmsState_Eval((uint8_t)((alm.interlockMask != ALM_INHIBIT_NONE) ? 1U : 0U),
+                       (int32_t)currentMa,
+                       (uint32_t)osKernelGetTickCount());
 
     taskENTER_CRITICAL();
     g_bmsData.cellCount = BMS_FRAME_CELLS;
@@ -110,20 +121,8 @@ static void BmsProto_Publish(const uint16_t *cells, uint16_t packMv, int16_t cur
     g_bmsData.soh          = 100U;
     g_bmsData.protectFlags = 0U;
     g_bmsData.balanceMask  = (uint8_t)(balance & 0x1FU);
+    g_bmsData.state        = st;
     g_bmsData.updateSeq++;      /* 供报警管理判断"数据还在更新" */
-
-    if (currentMa > 50)
-    {
-        g_bmsData.state = (uint8_t)BMS_ST_DISCHARGE;
-    }
-    else if (currentMa < -50)
-    {
-        g_bmsData.state = (uint8_t)BMS_ST_CHARGE;
-    }
-    else
-    {
-        g_bmsData.state = (uint8_t)BMS_ST_IDLE;
-    }
     taskEXIT_CRITICAL();
 }
 

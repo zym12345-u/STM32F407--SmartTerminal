@@ -80,6 +80,9 @@ $script:Emu = @{
     Link   = $true
     Seq    = 0
     Active = 0
+    State  = 0          # BMS_ST_IDLE
+    RecoverStart = 0
+    Now    = 0          # 虚拟毫秒时钟，配合 WaitMs 模拟状态机迁移
 }
 
 function Emu-ProtectFlags {
@@ -180,6 +183,47 @@ function Emu-AlarmDiff {
     return ("[ALM] +0x{0:X4} -0x{1:X4} active=0x{2:X4} lv={3}" -f $set, $clr, $now, (Emu-LevelOf $now))
 }
 
+# 故障有效：AFE 硬保护动作位（不含只告警不关断的压差 0x20）或软件联锁
+function Emu-FaultActive {
+    $pf = Emu-ProtectFlags
+    if (($pf -band 0x001F) -ne 0) { return $true }
+    return ((Emu-InterlockOf ([int]$script:Emu.Active)) -ne 0)
+}
+
+# 状态机一拍（对应 BmsState.c 的 BmsState_Eval）
+function Emu-EvalState {
+    $s = $script:Emu
+    $fault = Emu-FaultActive
+    switch ([int]$s.State) {
+        3 {
+            if (-not $fault) { $s.State = 4; $s.RecoverStart = $s.Now }
+        }
+        4 {
+            if ($fault) { $s.State = 3; $s.RecoverStart = $s.Now }
+            elseif (($s.Now - $s.RecoverStart) -ge 2000) { $s.State = 0 }
+        }
+        default {
+            if ($fault) { $s.State = 3 }
+            elseif ($s.Cur -gt 50) { $s.State = 2 }       # DSG
+            elseif ($s.Cur -lt -50) { $s.State = 1 }      # CHG
+            else { $s.State = 0 }                         # IDLE
+        }
+    }
+}
+
+# 推进虚拟时钟：按 200ms 节拍评估状态机（与 BmsSim 定时器同节拍）
+function Emu-Advance {
+    param([int]$Ms)
+    if ($Ms -le 0) { return }
+    $left = $Ms
+    while ($left -gt 0) {
+        $tick = if ($left -ge 200) { 200 } else { $left }
+        $script:Emu.Now += $tick
+        $left -= $tick
+        Emu-EvalState
+    }
+}
+
 function Emu-Status {
     $s = $script:Emu
     $pf  = Emu-ProtectFlags
@@ -203,7 +247,7 @@ function Emu-Status {
     $s.Seq = $s.Seq + 1
 
     $lines = @()
-    $lines += ("[BMS] pack={0}mV cur={1}mA soc=80% state=0 pf=0x{2:X4}" -f $sum, $s.Cur, $pf)
+    $lines += ("[BMS] pack={0}mV cur={1}mA soc=80% state={3} pf=0x{2:X4}" -f $sum, $s.Cur, $pf, $s.State)
     $lines += ("[BMS] cell: {0} {1} {2} {3} {4} mV, max={5} min={6} dV={7}" -f `
                $s.Cell[0], $s.Cell[1], $s.Cell[2], $s.Cell[3], $s.Cell[4], $max, $min, ($max - $min))
     $lines += ("[BMS] temp={0},{1} Cx10 chg={2} dsg={3} bal=0x{4:X2}" -f `
@@ -268,6 +312,8 @@ function Reset-Emu {
     $script:Emu.Temp   = @(250, 248)
     $script:Emu.Link   = $true
     $script:Emu.Active = 0
+    $script:Emu.State  = 0
+    $script:Emu.RecoverStart = 0
 }
 
 # ---------------------------------------------------------------- 判定
@@ -355,7 +401,7 @@ $script:Cases = @(
         Id = "R01"; Name = "单体过压 - 报警置位、禁充并给出 DTC"
         Steps = @(
             @{ Cmd = "bms cell 1 4300"; Expect = @('cell 1 = 4300'); WaitMs = 1000 },
-            @{ Cmd = "bms status"; Expect = @('chg=0', 'dsg=1', 'il=0x01', 'dtc=0x0101')
+            @{ Cmd = "bms status"; Expect = @('chg=0', 'dsg=1', 'il=0x01', 'dtc=0x0101', 'state=3')
                PfSet = 0x0001; MaskSet = 0x0001 }
         )
     },
@@ -374,10 +420,10 @@ $script:Cases = @(
         Id = "R03"; Name = "单体欠压 - 软件联锁禁放先于 AFE 硬保护"
         Steps = @(
             @{ Cmd = "bms cell 1 3050"; Expect = @('cell 1 = 3050'); WaitMs = 1000 },
-            @{ Cmd = "bms status"; Expect = @('chg=1', 'dsg=0', 'il=0x02', 'dtc=0x0102')
+            @{ Cmd = "bms status"; Expect = @('chg=1', 'dsg=0', 'il=0x02', 'dtc=0x0102', 'state=3')
                PfClear = 0x0002; MaskSet = 0x0002 },
             @{ Cmd = "bms cell 1 2900"; Expect = @('cell 1 = 2900'); WaitMs = 700 },
-            @{ Cmd = "bms status"; Expect = @('chg=1', 'dsg=0'); PfSet = 0x0002; MaskSet = 0x0002 }
+            @{ Cmd = "bms status"; Expect = @('chg=1', 'dsg=0', 'state=3'); PfSet = 0x0002; MaskSet = 0x0002 }
         )
     },
     @{
@@ -388,7 +434,7 @@ $script:Cases = @(
             @{ Cmd = "bms temp 1 -50"; WaitMs = 1000 },
             @{ Cmd = "bms status"; Expect = @('il=0x03', 'dtc=0x0105'); MaskSet = 0x0010; MaskClear = 0x0008 },
             @{ Cmd = "bms temp 1 250"; WaitMs = 1000 },
-            @{ Cmd = "bms status"; Expect = @('il=0x00'); MaskClear = 0x0010 }
+            @{ Cmd = "bms status"; Expect = @('il=0x00', 'state=4'); MaskClear = 0x0010 }
         )
     },
     @{
@@ -396,17 +442,17 @@ $script:Cases = @(
         Steps = @(
             @{ Cmd = "bms cell 1 3800"; WaitMs = 400 },
             @{ Cmd = "bms cell 2 3600"; WaitMs = 700 },
-            @{ Cmd = "bms status"; Expect = @('chg=1', 'dsg=1', 'il=0x00'); MaskSet = 0x0020; NotExpect = @('bal=0x00') }
+            @{ Cmd = "bms status"; Expect = @('chg=1', 'dsg=1', 'il=0x00', 'state=0'); MaskSet = 0x0020; NotExpect = @('bal=0x00') }
         )
     },
     @{
         Id = "R06"; Name = "过流联锁 - 6000 软件联锁禁充放、12000 AFE 硬保护"
         Steps = @(
             @{ Cmd = "bms cur 6000"; WaitMs = 1000 },
-            @{ Cmd = "bms status"; Expect = @('pf=0x0000', 'chg=0', 'dsg=0', 'il=0x03', 'dtc=0x0103')
+            @{ Cmd = "bms status"; Expect = @('pf=0x0000', 'chg=0', 'dsg=0', 'il=0x03', 'dtc=0x0103', 'state=3')
                MaskSet = 0x0004 },
             @{ Cmd = "bms cur 12000"; WaitMs = 700 },
-            @{ Cmd = "bms status"; Expect = @('chg=0', 'dsg=0', 'il=0x03'); PfSet = 0x0004; MaskSet = 0x0004 }
+            @{ Cmd = "bms status"; Expect = @('chg=0', 'dsg=0', 'il=0x03', 'state=3'); PfSet = 0x0004; MaskSet = 0x0004 }
         )
     },
     @{
@@ -424,6 +470,24 @@ $script:Cases = @(
             @{ Cmd = "bms status"; MaskSet = 0x0040 },
             @{ Cmd = "bms link 1"; Expect = @('link = up'); WaitMs = 800 },
             @{ Cmd = "bms status"; Expect = @('link-up', 'il=0x00'); MaskClear = 0x0040 }
+        )
+    },
+    @{
+        Id = "R21"; Name = "状态机 - 充放方向/保护/恢复五态"
+        Steps = @(
+            @{ Cmd = "bms status"; Expect = @('state=0') },
+            @{ Cmd = "bms cur 200"; WaitMs = 500 },
+            @{ Cmd = "bms status"; Expect = @('state=2') },
+            @{ Cmd = "bms cur -200"; WaitMs = 500 },
+            @{ Cmd = "bms status"; Expect = @('state=1') },
+            @{ Cmd = "bms cur 0"; WaitMs = 500 },
+            @{ Cmd = "bms status"; Expect = @('state=0') },
+            @{ Cmd = "bms cell 1 4300"; WaitMs = 1000 },
+            @{ Cmd = "bms status"; Expect = @('state=3') },
+            @{ Cmd = "bms cell 1 3700"; WaitMs = 1000 },
+            @{ Cmd = "bms status"; Expect = @('state=4', 'il=0x00') },
+            @{ Cmd = "bms cell 1 3700"; WaitMs = 2000 },
+            @{ Cmd = "bms status"; Expect = @('state=0') }
         )
     }
 )
@@ -448,6 +512,7 @@ function Invoke-Case {
 
         if ($script:DryRun) {
             $text = Invoke-EmuStep $step
+            if ($null -ne $step.WaitMs) { Emu-Advance ([int]$step.WaitMs) }
         } else {
             $text = Invoke-RealStep $Dev $step
             # 报警判定在 MonitorTask 500ms 周期里跑，注入后必须等它跑过去再查快照

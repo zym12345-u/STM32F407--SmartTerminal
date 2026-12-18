@@ -59,7 +59,7 @@ static void BmsRefreshTimerCb(lv_timer_t *timer)
     BmsData_t d;
     char buf[64];
     uint8_t i;
-    static const char *const stateText[] = {"IDLE", "CHARGE", "DISCHARGE", "PROTECT"};
+    static const char *const stateText[] = {"IDLE", "CHARGE", "DISCHARGE", "PROTECT", "RECOVER"};
 
     (void)timer;
     if (lv_scr_act() != s_bmsScr)
@@ -90,13 +90,14 @@ static void BmsRefreshTimerCb(lv_timer_t *timer)
     }
 
     {
-        uint8_t st = (d.state <= (uint8_t)BMS_ST_PROTECT) ? d.state : (uint8_t)BMS_ST_IDLE;
+        uint8_t st = (d.state <= (uint8_t)BMS_ST_RECOVER) ? d.state : (uint8_t)BMS_ST_IDLE;
         snprintf(buf, sizeof(buf), "%s  CHG:%s  DSG:%s",
                  stateText[st], (d.mosChg != 0U) ? "ON" : "OFF",
                  (d.mosDsg != 0U) ? "ON" : "OFF");
         lv_label_set_text(s_stateVal, buf);
         lv_obj_set_style_text_color(s_stateVal,
                                     (st == (uint8_t)BMS_ST_PROTECT) ? COLOR_ACCENT_TEMP :
+                                    (st == (uint8_t)BMS_ST_RECOVER) ? COLOR_AL_YELLOW :
                                     (st == (uint8_t)BMS_ST_CHARGE) ? COLOR_ACCENT_BLUE :
                                     (st == (uint8_t)BMS_ST_DISCHARGE) ? COLOR_ACCENT_GREEN :
                                     COLOR_TEXT_MUTED, 0);

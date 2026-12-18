@@ -66,6 +66,7 @@ extern void SDCardTask_Create(void);    /*TF 卡延后初始化*/
 #include "bsp_lfs_port.h"              /*LittleFS 挂载*/
 #include "bsp_font_gbk.h"              /*外挂 GBK 字库自检*/
 #include "BmsSim.h"                    /*虚拟 AFE：无 BMS 硬件时产生电池数据*/
+#include "BmsState.h"                  /*充放电状态机：启动时初始化*/
 #include "bsp_Power.h"                 /*VREFINT 反推 VDD*/
 #include "lvgl.h"                      /*内存体检要读 LVGL 池统计*/
 #include "SysDiag.h"                   /*复位原因：诊断页要读，必须在清 RCC 标志前落盘*/
@@ -231,6 +232,7 @@ void MX_FREERTOS_Init(void) {
   CanTask_Create();       /*CAN1 报文收发*/
   MonitorTask_Create();   /*心跳检测 + IWDG 喂狗*/
   SDCardTask_Create();    /*TF 卡延后初始化，低优先级，不挡 GUI*/
+  BmsState_Init();        /*状态机归 IDLE；仿真/真板两条数据源共用*/
 #if !BMS_SOURCE_RS485
   BmsSim_Init();          /*虚拟 AFE：200ms 更新 BMS 数据，不额外占任务栈*/
 #endif
