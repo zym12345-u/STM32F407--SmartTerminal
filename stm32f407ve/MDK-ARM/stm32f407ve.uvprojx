@@ -747,6 +747,16 @@
               <FileType>1</FileType>
               <FilePath>../Core/App/Bms/BmsState.c</FilePath>
             </File>
+            <File>
+              <FileName>BmsCan.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/App/Bms/BmsCan.c</FilePath>
+            </File>
+            <File>
+              <FileName>BmsCan.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>../Core/App/Bms/BmsCan.h</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>

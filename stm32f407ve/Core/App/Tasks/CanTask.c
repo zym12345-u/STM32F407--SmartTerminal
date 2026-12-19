@@ -13,6 +13,8 @@
 #include "bsp_CAN.h"
 #include "comm_log.h"       /*[2026-11-27] 通信监视页登记*/
 #include "CanData.h"
+#include "BmsCan.h"         /*P1-6 BMS 状态帧 0x301~0x304/0x307 组包*/
+#include "BmsSim.h"         /*Bms_GetSnapshot：BMS 状态帧数据源（仿真/真板共用快照）*/
 #include "SensorData.h"     /*g_sensorData 是唯一数据源，不另采不另存*/
 #include "LEDType.h"        /* LEDMessage: 命令下行复用既有 LED 通道 */
 
@@ -29,6 +31,9 @@ static uint16_t      s_txCount   = 0U;
 static CanBusState_t s_lastState = CAN_BUS_OK;
 static uint8_t       s_stableCnt = 0U;
 static uint32_t      s_lastPrint = 0U;
+#if CAN_BMS_ENABLE
+static uint8_t       s_bmsIdx    = 0U;   /* 下一个要组的 BMS 状态帧序号 0~4 */
+#endif
 
 /*总线状态机：由 ESR 的 EWGF/EPVF/BOFF 判定，BOFF 优先，采样周期 1000ms
  * 状态            含义                        进入条件         超时/恢复
@@ -299,6 +304,9 @@ void StartCanTask(void *argument)
     uint32_t   lastHb     = 0U;
     uint32_t   lastStat   = 0U;
     uint32_t   lastSensor = 0U;
+#if CAN_BMS_ENABLE
+    uint32_t   lastBms    = 0U;
+#endif
 
     /*BSP 初始化须在任务上下文：内部要创建 RX/TX 队列*/
     if (CAN_BspInit() != 0U)
@@ -381,6 +389,30 @@ void StartCanTask(void *argument)
                 UART_Printf("[CAN] tx queue full, sensor dropped\r\n");
             }
         }
+
+#if CAN_BMS_ENABLE
+        /* BMS 状态帧轮发（P1-6）：0x301/302/303/304/307 每 100ms 一帧，5 帧约 500ms 一轮。
+         * 逐帧发而不是一次塞 5 帧：硬件只有 3 个发送邮箱，连塞会因邮箱满被 tx_drop 丢掉。 */
+        if ((nowMs - lastBms) >= CAN_BMS_FRAME_GAP_MS)
+        {
+            BmsData_t bms;
+            uint8_t   built;
+
+            lastBms = nowMs;
+            Bms_GetSnapshot(&bms);
+            built = BmsCan_Build(s_bmsIdx, &bms, &msg);
+            s_bmsIdx = (uint8_t)((s_bmsIdx + 1U) % BMSCAN_IDX_N);
+            if (built != 0U)
+            {
+                msg.timestamp = xTaskGetTickCount();
+                if (CAN_Send(&msg) != 0U)
+                {
+                    UART_Printf("[CAN] tx queue full, bms 0x%03lX dropped\r\n",
+                                (unsigned long)msg.id);
+                }
+            }
+        }
+#endif
 
         if (CAN_TxPop(&msg, 100U) == 0U)                   /*100ms：出队超时也是主循环节奏*/
         {

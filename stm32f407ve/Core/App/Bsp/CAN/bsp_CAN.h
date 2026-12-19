@@ -33,12 +33,17 @@
 
 /* 回环自测开关：1 = 控制器自发自收，不接线就能验证「队列 + 任务」链路通不通。
  * 环回模式下 RX 不接总线、ACK 由自己产生，所以【验不了】收发器到 CANH/CANL 的物理层。
- * 用 #if 而非常量，是为了让编译器直接断开这段代码，也提醒你别忘了改回来。 */
+ * 用 #if 而非常量，是为了让编译器直接断开这段代码；默认 0，可在 Keil C/C++ Define
+ * 里加 CAN_TEST_LOOPBACK=1 临时覆盖（验收完删掉，不要留在正式构建里）。 */
+#ifndef CAN_TEST_LOOPBACK
 #define CAN_TEST_LOOPBACK   0U          /* 0 = 正常总线(默认); 1 = 环回自测 */
+#endif
 
 /* 精确过滤验收开关：1 = 只放行 CAN_ID_TEST(0x123)，用来证明 CAN_FilterSet 真的生效。
  * 它是验收专用，跑完必须改回 0 —— 否则 0x201 命令帧全被硬件挡掉。 */
+#ifndef CAN_TEST_FILTER_EXACT
 #define CAN_TEST_FILTER_EXACT 0U        /* 0 = 全通(默认); 1 = 只放行 0x123 */
+#endif
 
 /* 位时序按此波特率反算，支持 1M/500K/250K/125K（换算表在 bsp_CAN.c） */
 #define CAN_BAUDRATE        500000U     /* 42MHz/6/(1+11+2)=500K，14tq，采样点 85.7% */

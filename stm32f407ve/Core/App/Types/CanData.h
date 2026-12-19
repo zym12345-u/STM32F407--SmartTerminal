@@ -175,4 +175,69 @@ typedef struct
 #define CAN_FW_VER_MAJOR    0x01U
 #define CAN_FW_VER_MINOR    0x09U
 
+/* ====================== BMS 状态帧（0x300 段，TX 轮发） ======================
+ * 全为 11 位标准数据帧 DLC=8、大端；CanTask 每 CAN_BMS_FRAME_GAP_MS 轮发一帧，
+ * 0x301/0x302/0x303/0x304/0x307 共 5 帧约 500ms 一轮（每帧约 2Hz）。
+ * 每个信号与 g_bmsData（Bms_GetSnapshot 快照）一一对应，见《CAN 帧 ID 与信号定义表》。
+ * deltaMv 不上总线，由接收端按 maxCellMv - minCellMv 计算（与 BmsSim 算法一致）。
+ */
+#define CAN_ID_BMS_ELEC     0x301U   /* 电气量：总压/电流/SOC/SOH/状态 */
+#define CAN_ID_BMS_PROT     0x302U   /* 保护·MOS：PF/均衡/MOS/单体数/发布序号 */
+#define CAN_ID_BMS_CELL1    0x303U   /* 单体 1~4 电压 */
+#define CAN_ID_BMS_CELL2    0x304U   /* 单体 5~8 电压（本工程 5 串，未用槽填 0xFFFF） */
+#define CAN_ID_BMS_CELL3    0x305U   /* 单体 9~12 预留，不发 */
+#define CAN_ID_BMS_CELL4    0x306U   /* 单体 13~16 预留，不发 */
+#define CAN_ID_BMS_TEMP     0x307U   /* 温度两路 + 单体最高/最低 */
+#define CAN_ID_BMS_CMD      0x351U   /* 预留：BMS 控制命令（未实现） */
+#define CAN_ID_BMS_ACK      0x352U   /* 预留：BMS 命令应答（未实现） */
+
+#define CAN_BMS_FRAME_GAP_MS 100U    /* 每 100ms 发一帧：5 帧一轮 500ms（每帧约 2Hz） */
+#ifndef CAN_BMS_ENABLE
+#define CAN_BMS_ENABLE      1U       /* 1=CanTask 周期发 BMS 状态帧；0=关闭，只留 0x181/0x701 */
+#endif
+#define CAN_BMS_CELL_INVALID 0xFFFFU /* 单体槽无效/未使用时的哨兵值 */
+
+/* 0x301 电气量（8B 大端）
+ * [0..1] packMv uint16 mV | [2..3] currentMa int16 mA(正=放电，超 ±32767 饱和)
+ * [4] soc uint8 % | [5] soh uint8 % | [6] state uint8 BmsState_t | [7] 预留 0 */
+#define CAN_BMS_ELEC_OFF_PACK_MSB   0U
+#define CAN_BMS_ELEC_OFF_PACK_LSB   1U
+#define CAN_BMS_ELEC_OFF_CUR_MSB    2U
+#define CAN_BMS_ELEC_OFF_CUR_LSB    3U
+#define CAN_BMS_ELEC_OFF_SOC        4U
+#define CAN_BMS_ELEC_OFF_SOH        5U
+#define CAN_BMS_ELEC_OFF_STATE      6U
+#define CAN_BMS_ELEC_OFF_RSV        7U
+
+/* 0x302 保护·MOS（8B 大端）
+ * [0..1] protectFlags uint16(BMS_PF_*) | [2] balanceMask | [3] mosChg(0/1) | [4] mosDsg(0/1)
+ * [5] cellCount | [6..7] updateSeq 低 16 位（接收端可用于判断数据是否在刷新） */
+#define CAN_BMS_PROT_OFF_PF_MSB     0U
+#define CAN_BMS_PROT_OFF_PF_LSB     1U
+#define CAN_BMS_PROT_OFF_BALANCE    2U
+#define CAN_BMS_PROT_OFF_MOS_CHG    3U
+#define CAN_BMS_PROT_OFF_MOS_DSG    4U
+#define CAN_BMS_PROT_OFF_CELL_CNT   5U
+#define CAN_BMS_PROT_OFF_SEQ_MSB    6U
+#define CAN_BMS_PROT_OFF_SEQ_LSB    7U
+
+/* 0x303 / 0x304 单体电压（8B 大端）：每帧 4 槽 × uint16 mV
+ * 0x303 = 单体 1~4（槽偏移 0/2/4/6）；0x304 = 单体 5~8；槽号 > cellCount 填 0xFFFF */
+#define CAN_BMS_CELL_OFF_0          0U
+#define CAN_BMS_CELL_OFF_1          2U
+#define CAN_BMS_CELL_OFF_2          4U
+#define CAN_BMS_CELL_OFF_3          6U
+
+/* 0x307 温度·极值（8B 大端）
+ * [0..1] tempC10[0] int16 ×0.1℃ | [2..3] tempC10[1] int16 ×0.1℃
+ * [4..5] maxCellMv uint16 mV | [6..7] minCellMv uint16 mV（deltaMv = max - min 由接收端算） */
+#define CAN_BMS_TEMP_OFF_T0_MSB     0U
+#define CAN_BMS_TEMP_OFF_T0_LSB     1U
+#define CAN_BMS_TEMP_OFF_T1_MSB     2U
+#define CAN_BMS_TEMP_OFF_T1_LSB     3U
+#define CAN_BMS_TEMP_OFF_MAX_MSB    4U
+#define CAN_BMS_TEMP_OFF_MAX_LSB    5U
+#define CAN_BMS_TEMP_OFF_MIN_MSB    6U
+#define CAN_BMS_TEMP_OFF_MIN_LSB    7U
+
 #endif /* __CAN_DATA_H */
