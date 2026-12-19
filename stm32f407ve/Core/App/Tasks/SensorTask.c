@@ -8,6 +8,7 @@
 #include "bsp_BH1750.h"
 #include "bsp_DHT11.h"
 #include "bsp_24C02.h"
+#include "ParamStore.h"
 #include "bsp_IWDG.h"
 #include "SensorData.h"
 #include "usart.h"
@@ -51,6 +52,8 @@ void StartSensorTask(void *argument)
    * 失败不挂启动——它只是"参数存储"，主业务(温湿度/光照)不依赖它 */
   if (AT24C02_Init() != 0)
     UART_Printf("[SENSOR] 24C02 not ready (I2C addr 0x50 no ACK)\r\n");
+  /*参数双备份自检/加载：在 24C02 探测之后；Modbus/Command 之后只读 ParamStore 缓存*/
+  ParamStore_Init();
 
   DHT11_Init();
   UART_Printf("[SENSOR] DHT11 init ok\r\n");

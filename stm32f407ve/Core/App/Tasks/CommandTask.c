@@ -34,6 +34,7 @@
 #include "bsp_Power.h"
 #include "bsp_RS485.h"          /*BMS_SOURCE_RS485：判断仿真注入是否有效*/
 #include "AlarmMgr.h"           /*bms status 附带报警快照，供回归脚本断言*/
+#include "ParamStore.h"         /*param 命令：参数双备份查看/修改/故障注入*/
 #include "bsp_LCD_ILI9341.h"
 #include <stdio.h>
 #include <string.h>
@@ -178,6 +179,79 @@ static void Command_HandleBms(const char *arg)
 }
 
 /**
+  * 功    能：参数双备份调试命令：查看两份副本状态、改 Modbus 地址、注入单份损坏
+  * 参    数：arg  子命令：空/show | addr <1-247> | fault <a|b>
+  * 返 回 值：无
+  * 补    充：只允许本任务（CommandTask）写 24C02 参数区——ParamStore 单写者约定
+  */
+static void Command_HandleParam(const char *arg)
+{
+  ParamStoreInfo_t info;
+  int a;
+  char ch;
+  uint8_t slot;
+
+  if ((arg[0] == '\0') || (strcmp(arg, "show") == 0))
+  {
+    ParamStore_GetInfo(&info);
+    UART_Printf("[PARAM] addr=%u seq=%lu active=%c A:%s(seq=%lu) B:%s(seq=%lu)\r\n",
+                (unsigned)info.mbAddr, (unsigned long)info.seq,
+                (info.active == 0U) ? 'A' : 'B',
+                (info.validA != 0U) ? "ok" : "BAD", (unsigned long)info.seqA,
+                (info.validB != 0U) ? "ok" : "BAD", (unsigned long)info.seqB);
+    return;
+  }
+  if (sscanf(arg, "addr %d", &a) == 1)
+  {
+    if ((a < (int)PARAM_MB_ADDR_MIN) || (a > (int)PARAM_MB_ADDR_MAX))
+    {
+      UART_Printf("[CMD] usage: param addr <1-247>\r\n");
+      return;
+    }
+    if (ParamStore_SetModbusAddr((uint8_t)a) != 0U)
+    {
+      UART_Printf("[PARAM] addr=%d saved\r\n", a);
+    }
+    else
+    {
+      UART_Printf("[PARAM] addr=%d save FAIL (EEPROM write)\r\n", a);
+    }
+    return;
+  }
+  if (sscanf(arg, "fault %c", &ch) == 1)
+  {
+    if ((ch == 'a') || (ch == 'A'))
+    {
+      slot = 0U;
+    }
+    else if ((ch == 'b') || (ch == 'B'))
+    {
+      slot = 1U;
+    }
+    else
+    {
+      slot = 0xFFU;
+    }
+    if (slot > 1U)
+    {
+      UART_Printf("[CMD] usage: param fault <a|b>\r\n");
+      return;
+    }
+    if (ParamStore_DebugCorrupt(slot) == 0U)
+    {
+      UART_Printf("[PARAM] fault injected: slot %c CRC broken, reboot to see recovery\r\n",
+                  (slot == 0U) ? 'A' : 'B');
+    }
+    else
+    {
+      UART_Printf("[PARAM] fault inject FAIL\r\n");
+    }
+    return;
+  }
+  UART_Printf("[CMD] usage: param | param addr <1-247> | param fault <a|b>\r\n");
+}
+
+/**
   * 功    能：解析一行文本命令；支持 otacfg / mqttcfg 与调试用 at <原始指令>
   * 参    数：line  以 '\0' 结尾的一行
   * 返 回 值：无
@@ -196,6 +270,14 @@ static void Command_HandleLine(const char *line)
   if ((strncmp(line, "bms", 3U) == 0) && ((line[3] == '\0') || (line[3] == ' ')))
   {
     Command_HandleBms((line[3] == ' ') ? (line + 4) : "");
+    PowerMgr_Feed();
+    return;
+  }
+
+  /*参数双备份：param [show] | param addr <1-247> | param fault <a|b>*/
+  if ((strncmp(line, "param", 5U) == 0U) && ((line[5] == '\0') || (line[5] == ' ')))
+  {
+    Command_HandleParam((line[5] == ' ') ? (line + 6) : "");
     PowerMgr_Feed();
     return;
   }

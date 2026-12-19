@@ -47,8 +47,12 @@
  *   还是旧值"，第一件事查 WP 是不是被拉高了(飞线接地可解)。
  *
  * ── 存储区规划(256B，先定规矩防打架) ──
- *   0x00~0xEF  用户区：校准系数、运行参数等，按需再细分
- *   0xF8~0xFF  保留区：上电自检专用 + 将来 OTA 升级标志/计数的候选位置
+ *   0x00~0x1F  参数副本 A（32B，ParamStore 双备份，2026-12-19 定）
+ *   0x20~0x3F  参数副本 B（32B）
+ *   0x40~0xDF  预留
+ *   0xE8~0xEF  OTA2 启动标志页（bsp_bootflag，与 BootLoader bsp_ee 同契约）
+ *   0xF0~0xF7  串口 IAP 进度页（BootLoader bsp_ee）
+ *   0xF8~0xFF  上电自检页（本文件 AT24C02_Init 用）
  */
 
 #include "bsp_24C02.h"

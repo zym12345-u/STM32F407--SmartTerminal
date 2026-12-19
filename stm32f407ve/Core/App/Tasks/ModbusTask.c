@@ -78,12 +78,12 @@
 #include "BmsData.h"
 #include "BmsSim.h"
 #include "AlarmMgr.h"       /*报警寄存器与远程确认*/
+#include "ParamStore.h"     /*从站地址来自 24C02 参数双备份，默认 1*/
 
 /*队列由 freertos.c 创建，LEDTask 消费后释放*/
 extern osMessageQueueId_t LEDQueueHandle;
 
 /*参数定义*/
-#define MB_SLAVE_ADDR           1U      /*本从站地址*/
 #define MB_FRAME_MAX            256U    /*一帧最长 256 字节*/
 #define MB_REG_MAP_END          0x0036U /*有效寄存器区间 [0, 0x0036)*/
 #define MB_REG_GREEN            0x0010U /*绿灯寄存器地址*/
@@ -401,9 +401,10 @@ static void MB_ProcessFrame(const uint8_t *frame, uint16_t len)
     uint16_t crc;
     /*广播地址 0：所有从站执行写但不回应答，多站同时发会撞总线*/
     uint8_t  isBroadcast = (frame[0] == 0U);
+    uint8_t  myAddr = ParamStore_GetModbusAddr();       /*参数双备份里的从站地址*/
 
     /*非本机且非广播，丢弃*/
-    if (!isBroadcast && frame[0] != MB_SLAVE_ADDR)
+    if (!isBroadcast && frame[0] != myAddr)
     {
         UART_Printf("[MB] addr=%u not mine, drop\r\n", (unsigned)frame[0]);
         return;
@@ -436,7 +437,7 @@ static void MB_ProcessFrame(const uint8_t *frame, uint16_t len)
         return;
     }
 
-    resp[0] = MB_SLAVE_ADDR;                            /*应答用本站地址*/
+    resp[0] = myAddr;                                   /*应答用本站地址*/
     crc = MB_Crc16(resp, respLen);
     CommLog_PushHex(1U, resp, respLen);                 /*[2026-11-27] 通信监视页：发出的应答帧*/
     resp[respLen++] = (uint8_t)(crc & 0xFFU);           /*CRC 低字节在前*/
@@ -464,7 +465,7 @@ void StartModbusTask(void *argument)
     RS485_EnableIdleIT();
 
     UART_Printf("[MODBUS] RS485 slave ok (USART3 PB10/PB11, %u-8-N-1, addr=%u)\r\n",
-                (unsigned)RS485_BAUDRATE, (unsigned)MB_SLAVE_ADDR);
+                (unsigned)RS485_BAUDRATE, (unsigned)ParamStore_GetModbusAddr());
 
     for (;;)
     {
