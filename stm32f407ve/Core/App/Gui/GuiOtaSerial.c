@@ -130,9 +130,9 @@ void GuiOta_SerialUpdate(lv_obj_t *lbl)
   /*串口 IAP 与槽 B 搬运只能选一个：先清掉 OTA-2 的搬运请求*/
   BootFlag_Clear();
 
-  if (AT24C02_WriteBytes(OTA_FLAG_ADDR, flag, sizeof(flag)) != 0U)
+  if (AT24C02_WriteBytesVerify(OTA_FLAG_ADDR, flag, sizeof(flag)) != 0U)
   {
-    /* EEPROM 不在位或写失败：原地提示，不改布局也不复位；槽里的备份仍然有效 */
+    /* EEPROM 不在位/写失败/回读不一致(WP 拉高)：原地提示，不改布局也不复位；槽里的备份仍有效 */
     lv_label_set_text(lbl, TXT_ST_EEPROM);
     lv_refr_now(NULL);
     return;

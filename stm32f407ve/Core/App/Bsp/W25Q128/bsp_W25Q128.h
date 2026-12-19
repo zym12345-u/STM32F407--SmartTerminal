@@ -61,10 +61,10 @@ uint16_t W25Q128_ReadDeviceId(void);
 /**
   * 功    能：从指定地址读一段数据。芯片内部地址会自动增长，可以一口气读完
   * 参    数：addr  起始字节地址，24 位
-  *            pData  输出缓冲
-  *            num  读取字节数
-  * 返 回 值：HAL_OK = 读完，HAL_ERROR = 未初始化
-  * 补    充：addr+num 不能越过 16MB 边界，这点由调用方保证
+  *            pData  输出缓冲，不允许 NULL
+  *            num  读取字节数，必须 >=1
+  * 返 回 值：HAL_OK = 读完，HAL_ERROR = 未初始化/空指针/num 为 0/越过 16MB 边界
+  * 补    充：越界与空指针在入口拒绝且不发 SPI（芯片到 16MB 末尾会回绕，不能交给它）
   */
 HAL_StatusTypeDef W25Q128_ReadData(uint32_t addr, uint8_t *pData, uint32_t num);
 
@@ -72,17 +72,19 @@ HAL_StatusTypeDef W25Q128_ReadData(uint32_t addr, uint8_t *pData, uint32_t num);
   * 功    能：擦掉 addr 所在的 4KB 扇区（按 A23~A12 对齐到扇区起点）
   * 参    数：addr  字节地址，按 A23~A12 对齐到所在扇区
   * 返 回 值：HAL_OK = 擦完，HAL_TIMEOUT = 超时，HAL_ERROR = 未初始化或字库区
-  * 补    充：含写使能与 BUSY 轮询，实测耗时存于 W25Q128_GetLastBusyMs
+  * 补    充：字库区按对齐后的扇区地址判断（0xA00FFF 也会被拒，防跨进字库）；
+  *            06h 后回读 WEL 确认；超时/写使能失败时软复位并重试一次，实测耗时存 LastBusyMs
   */
 HAL_StatusTypeDef W25Q128_SectorErase4K(uint32_t addr);
 
 /**
   * 功    能：往一页里写数据（一页 256 字节）
   * 参    数：addr  起始地址，必须整段在同一 256B 页内
-  *            pData  数据首地址
+  *            pData  数据首地址，不允许 NULL
   *            len  字节数，范围 1~256
-  * 返 回 值：HAL_OK = 完成，HAL_ERROR = 越界或未初始化
-  * 补    充：【整段必须落在同一页内】—— 跨页会绕回页首覆盖已写内容，这是 Flash 的硬件行为
+  * 返 回 值：HAL_OK = 完成，HAL_ERROR = 空指针/越界/跨页/落入字库区/未初始化
+  * 补    充：【整段必须落在同一页内】—— 跨页会绕回页首覆盖已写内容，这是 Flash 的硬件行为；
+  *            06h 后回读 WEL 确认；超时或写使能失败时软复位并重试一次
   */
 HAL_StatusTypeDef W25Q128_PageProgram(uint32_t addr, const uint8_t *pData, uint16_t len);
 

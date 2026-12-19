@@ -65,6 +65,25 @@ uint8_t AT24C02_WriteBytes(uint8_t memAddr, const uint8_t *buf, uint16_t num)
     return 0U;
 }
 
+uint8_t AT24C02_WriteBytesVerify(uint8_t memAddr, const uint8_t *buf, uint16_t num)
+{
+    uint8_t rd[32];
+
+    if (AT24C02_WriteBytes(memAddr, buf, num) != 0U)
+    {
+        return 1U;
+    }
+    if ((num == 0U) || (num > sizeof(rd)))
+    {
+        return 1U;
+    }
+    if (AT24C02_ReadBytes(memAddr, rd, num) != 0U)
+    {
+        return 1U;
+    }
+    return (memcmp(rd, buf, num) == 0) ? 0U : 1U;
+}
+
 int Stub_UartPrintf(const char *fmt, ...)
 {
     va_list ap;

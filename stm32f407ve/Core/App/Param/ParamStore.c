@@ -331,24 +331,14 @@ static ParamSlotState_t Param_ReadSlot(uint8_t slot, uint8_t *raw,
 }
 
 /**
-  * 功    能：写一个副本并回读逐字节比对
+  * 功    能：写一个副本并回读逐字节比对（直接复用驱动层的带校验写）
   * 参    数：slot  0=A 1=B；raw  待写 32B 记录
   * 返 回 值：0 = 写入且回读一致；1 = 写失败/读失败/回读不一致
   * 补    充：32B = 4 页 ×8B，每页等 ACK 周期约 5ms，总耗时约 20ms
   */
 static uint8_t Param_WriteVerify(uint8_t slot, const uint8_t *raw)
 {
-    uint8_t rd[PARAM_REC_LEN];
-
-    if (AT24C02_WriteBytes(Param_SlotAddr(slot), raw, PARAM_REC_LEN) != 0U)
-    {
-        return 1U;
-    }
-    if (AT24C02_ReadBytes(Param_SlotAddr(slot), rd, PARAM_REC_LEN) != 0U)
-    {
-        return 1U;
-    }
-    if (memcmp(rd, raw, PARAM_REC_LEN) != 0)
+    if (AT24C02_WriteBytesVerify(Param_SlotAddr(slot), raw, PARAM_REC_LEN) != 0U)
     {
         return 1U;
     }

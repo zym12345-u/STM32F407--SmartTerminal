@@ -61,6 +61,8 @@
 #include "FreeRTOS.h"
 #include "cmsis_os2.h"
 
+#include <string.h>
+
 /* ====================== 器件参数 ====================== */
 #define AT24C02_ADDR_7BIT       0x50U                       /* 1010 + A2A1A0(接地) */
 #define AT24C02_ADDR_W          ((AT24C02_ADDR_7BIT) << 1)  /* 0xA0 总线字节(写方向) */
@@ -258,5 +260,43 @@ uint8_t AT24C02_WriteBytes(uint8_t memAddr, const uint8_t *buf, uint16_t num)
     }
 
     I2CBus_Unlock();
+    return 0U;
+}
+
+
+uint8_t AT24C02_WriteBytesVerify(uint8_t memAddr, const uint8_t *buf, uint16_t num)
+{
+    uint8_t  rd[AT24C02_PAGE_SIZE];
+    uint16_t off = 0U;
+    uint16_t chunk;
+
+    if ((buf == NULL) || (num == 0U) ||
+        ((uint16_t)memAddr + num > AT24C02_MEM_SIZE))
+    {
+        return 1U;
+    }
+    if (AT24C02_WriteBytes(memAddr, buf, num) != 0U)
+    {
+        return 1U;
+    }
+
+    /* 分段回读（<=8B，栈上小缓冲）：WP 拉高时写操作回 ACK 但不生效，只能靠比对发现 */
+    while (off < num)
+    {
+        chunk = (uint16_t)(num - off);
+        if (chunk > AT24C02_PAGE_SIZE)
+        {
+            chunk = AT24C02_PAGE_SIZE;
+        }
+        if (AT24C02_ReadBytes((uint8_t)(memAddr + off), rd, chunk) != 0U)
+        {
+            return 1U;
+        }
+        if (memcmp(rd, &buf[off], chunk) != 0)
+        {
+            return 1U;
+        }
+        off = (uint16_t)(off + chunk);
+    }
     return 0U;
 }

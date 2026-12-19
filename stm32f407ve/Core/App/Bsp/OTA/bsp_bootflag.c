@@ -41,9 +41,9 @@ static uint8_t BootFlag_Write(uint8_t state, uint8_t count)
   buf[4] = state;
   buf[5] = count;
 
-  /*AT24C02_WriteBytes 内部已经处理了 ACK 轮询与 5ms 写周期，这里只翻译返回值：
-   *0 = 成功，非 0 = 失败（本函数统一成 0/1，方便调用方 if）*/
-  return (AT24C02_WriteBytes(BOOTFLAG_MEM, buf, 8U) == 0U) ? 0U : 1U;
+  /*用带回读校验的写：24C02 的 WP 拉高时写入会静默丢弃且仍回 ACK，只发不读会把
+   *"没写进去"当成成功；回读不一致返回失败，OTA 请求会被中止而不是复位进假升级*/
+  return (AT24C02_WriteBytesVerify(BOOTFLAG_MEM, buf, 8U) == 0U) ? 0U : 1U;
 }
 
 /**

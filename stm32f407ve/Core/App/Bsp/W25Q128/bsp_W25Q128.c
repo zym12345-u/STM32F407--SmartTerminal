@@ -53,6 +53,10 @@
 #define W25Q_CMD_DEVICE_ID      0x90U   /* 读厂商/设备 ID 90h，需先发 3 字节假地址 */
 #define W25Q_CMD_JEDEC_ID       0x9FU   /* 读 JEDEC ID 9Fh，返回 EF/40/18 三字节 */
 
+/*状态寄存器 1 位定义*/
+#define W25Q_SR1_BUSY           0x01U   /* bit0: 擦/写进行中 */
+#define W25Q_SR1_WEL            0x02U   /* bit1: 写使能锁存，1=允许擦写 */
+
 /*超时：按实测值留约 10 倍余量*/
 #define W25Q_ERASE_TIMEOUT_MS   1000U   /* 实测 31~35ms，留足余量吸收偶发 BUSY 拉长 */
 #define W25Q_PROG_TIMEOUT_MS    50U     /* 实测 2ms，50ms 覆盖 WiFi 收包期间的抖动 */
@@ -65,6 +69,14 @@
 static SPI_HandleTypeDef s_hspi1;
 static uint8_t           s_initOk = 0U;
 static uint32_t          s_lastBusyMs = 0U;   /* 最近一次 WaitReady 实测耗时 */
+
+#ifdef W25Q_HOST_TEST
+/* 主机侧单测专用入口：跳过 SPI 初始化，直接设置 s_initOk；正式编译绝不定义 W25Q_HOST_TEST */
+void W25Q128_TestSetInit(uint8_t ok)
+{
+    s_initOk = (ok != 0U) ? 1U : 0U;
+}
+#endif
 
 /**
   * 功    能：SPI 收发一个字节，读命令时发 0xFF 当哑元。调用前 CS 必须已经拉低
@@ -203,17 +215,26 @@ uint32_t W25Q128_GetLastBusyMs(void)
 }
 
 /**
-  * 功    能：发写使能命令（0x06）。【必须在 BUSY=0 时发】—— 忙的时候芯片会默默忽略且不报错，
+  * 功    能：发写使能命令（0x06）并回读 SR1 确认 WEL=1
   * 参    数：无
-  * 返 回 值：无
-  * 补    充：必须在 BUSY=0 时发 06h，忙时会被忽略且不报错；调用前先 WaitReady
-  *            之后写/擦就会静默失败。所以调用前一定要先 WaitReady
+  * 返 回 值：0 = WEL 已置位；1 = WEL 未置位（写保护/命令被忽略/总线异常）
+  * 补    充：必须在 BUSY=0 时发 06h，忙时会被忽略且不报错；
+  *            发完必须回读 SR1 的 WEL 位——只发不看会把"写保护导致整页丢弃"当成成功
   */
-static void W25Q_WriteEnable(void)
+static uint8_t W25Q_WriteEnable(void)
 {
+    uint8_t sr;
+
     W25Q_CS_LOW();
     (void)W25Q_SpiByte(W25Q_CMD_WRITE_ENABLE);
     W25Q_CS_HIGH();
+
+    sr = W25Q128_ReadStatus1();
+    if ((sr & W25Q_SR1_WEL) != 0U)
+    {
+        return 0U;
+    }
+    return 1U;
 }
 
 /**
@@ -280,15 +301,18 @@ uint16_t W25Q128_ReadDeviceId(void)
   * 功    能：读一段数据（0x03 + 24 位地址 + 连续读）。地址由芯片自己自增
   * 参    数：addr  起始字节地址，24 位，范围 0x000000~0xFFFFFF
   *            pData  输出缓冲首地址，不允许 NULL
-  *            num  读取字节数，范围 1~到芯片末尾的剩余字节
-  * 返 回 值：HAL_OK = 读完，HAL_ERROR = 驱动未初始化
-  * 补    充：芯片内部地址自增，可一口气读完；addr+num 不得越过 16MB，由调用方保证
+  *            num  读取字节数，必须 >=1 且不越过 16MB 末尾
+  * 返 回 值：HAL_OK = 读完，HAL_ERROR = 未初始化/空指针/num 为 0/越界
+  * 补    充：越界与空指针在入口拒绝、不发 SPI；芯片内部地址自增，到 16MB 末尾会回绕，
+  *            所以必须在这里挡住，不能交给芯片
   */
 HAL_StatusTypeDef W25Q128_ReadData(uint32_t addr, uint8_t *pData, uint32_t num)
 {
     uint32_t i;
 
-    if (s_initOk == 0U)
+    if ((s_initOk == 0U) || (pData == NULL) || (num == 0U) ||
+        (addr >= W25Q128_TOTAL_BYTES) ||
+        (num > (W25Q128_TOTAL_BYTES - addr)))
     {
         return HAL_ERROR;
     }
@@ -316,13 +340,16 @@ HAL_StatusTypeDef W25Q128_SectorErase4K(uint32_t addr)
 {
     HAL_StatusTypeDef st = HAL_TIMEOUT;
     uint8_t           attempt;
+    uint32_t          aligned;
 
     if (s_initOk == 0U)
     {
         return HAL_ERROR;
     }
-    /* >= 字库区的擦写一律拒绝：字模是外部烧的，擦掉就没了*/
-    if (addr >= W25Q128_GBK_BASE)
+    /* 先对齐到扇区起点再判字库区：芯片按 A23~A12 忽略低 12 位，
+     * 若只判原始 addr，0x00A00FFF 看似在字库区外，实际会擦掉 0x00A00000 字库扇区 */
+    aligned = addr & ~(W25Q128_SECTOR_SIZE - 1U);
+    if (aligned >= W25Q128_GBK_BASE)
     {
         UART_Printf("[W25Q] erase 0x%08lX rejected: GBK font region\r\n",
                     (unsigned long)addr);
@@ -337,16 +364,21 @@ HAL_StatusTypeDef W25Q128_SectorErase4K(uint32_t addr)
         st = W25Q128_WaitReady(W25Q_ERASE_TIMEOUT_MS);   /* 先等前一次操作完成 */
         if (st == HAL_OK)
         {
-            W25Q_WriteEnable();
+            if (W25Q_WriteEnable() == 0U)
+            {
+                W25Q_CS_LOW();
+                (void)W25Q_SpiByte(W25Q_CMD_SECTOR_ERASE);
+                (void)W25Q_SpiByte((uint8_t)(aligned >> 16));
+                (void)W25Q_SpiByte((uint8_t)(aligned >> 8));
+                (void)W25Q_SpiByte((uint8_t)aligned);
+                W25Q_CS_HIGH();
 
-            W25Q_CS_LOW();
-            (void)W25Q_SpiByte(W25Q_CMD_SECTOR_ERASE);
-            (void)W25Q_SpiByte((uint8_t)(addr >> 16));
-            (void)W25Q_SpiByte((uint8_t)(addr >> 8));
-            (void)W25Q_SpiByte((uint8_t)addr);
-            W25Q_CS_HIGH();
-
-            st = W25Q128_WaitReady(W25Q_ERASE_TIMEOUT_MS); /* 等擦除完成, 耗时入 s_lastBusyMs */
+                st = W25Q128_WaitReady(W25Q_ERASE_TIMEOUT_MS); /* 等擦除完成, 耗时入 s_lastBusyMs */
+            }
+            else
+            {
+                st = HAL_ERROR;                 /* 06h 后 WEL 没置位：写保护/命令被忽略 */
+            }
         }
 
         if (st == HAL_OK)
@@ -354,15 +386,24 @@ HAL_StatusTypeDef W25Q128_SectorErase4K(uint32_t addr)
             if (attempt != 0U)
             {
                 UART_Printf("[W25Q] erase retry OK @0x%06lX\r\n",
-                            (unsigned long)addr);
+                            (unsigned long)aligned);
             }
             return HAL_OK;
         }
 
-        UART_Printf("[W25Q] erase timeout @0x%06lX try=%u busy=%lums sr=0x%02X\r\n",
-                    (unsigned long)addr, (unsigned)(attempt + 1U),
-                    (unsigned long)W25Q128_GetLastBusyMs(),
-                    (unsigned)W25Q128_ReadStatus1());
+        if (st == HAL_TIMEOUT)
+        {
+            UART_Printf("[W25Q] erase timeout @0x%06lX try=%u busy=%lums sr=0x%02X\r\n",
+                        (unsigned long)aligned, (unsigned)(attempt + 1U),
+                        (unsigned long)W25Q128_GetLastBusyMs(),
+                        (unsigned)W25Q128_ReadStatus1());
+        }
+        else
+        {
+            UART_Printf("[W25Q] erase fail (WEL) @0x%06lX try=%u sr=0x%02X\r\n",
+                        (unsigned long)aligned, (unsigned)(attempt + 1U),
+                        (unsigned)W25Q128_ReadStatus1());
+        }
         W25Q_SoftReset();
         W25Q_Delay1ms();
     }
@@ -385,7 +426,7 @@ HAL_StatusTypeDef W25Q128_PageProgram(uint32_t addr, const uint8_t *pData, uint1
     uint16_t          i;
     uint8_t           attempt;
 
-    if (s_initOk == 0U)
+    if ((s_initOk == 0U) || (pData == NULL))
     {
         return HAL_ERROR;
     }
@@ -395,7 +436,8 @@ HAL_StatusTypeDef W25Q128_PageProgram(uint32_t addr, const uint8_t *pData, uint1
     {
         return HAL_ERROR;
     }
-    if ((addr + (uint32_t)len) > W25Q128_GBK_BASE)   /* 字库写保护 */
+    /* 字库写保护用减法判边界：addr+len 在 addr 极大时会 32 位回绕，减法不会 */
+    if ((addr >= W25Q128_GBK_BASE) || ((uint32_t)len > (W25Q128_GBK_BASE - addr)))
     {
         UART_Printf("[W25Q] program 0x%08lX+%u rejected: GBK font region\r\n",
                     (unsigned long)addr, (unsigned)len);
@@ -410,20 +452,25 @@ HAL_StatusTypeDef W25Q128_PageProgram(uint32_t addr, const uint8_t *pData, uint1
         st = W25Q128_WaitReady(W25Q_PROG_TIMEOUT_MS);
         if (st == HAL_OK)
         {
-            W25Q_WriteEnable();
-
-            W25Q_CS_LOW();
-            (void)W25Q_SpiByte(W25Q_CMD_PAGE_PROGRAM);
-            (void)W25Q_SpiByte((uint8_t)(addr >> 16));
-            (void)W25Q_SpiByte((uint8_t)(addr >> 8));
-            (void)W25Q_SpiByte((uint8_t)addr);
-            for (i = 0U; i < len; i++)
+            if (W25Q_WriteEnable() == 0U)
             {
-                (void)W25Q_SpiByte(pData[i]);
-            }
-            W25Q_CS_HIGH();
+                W25Q_CS_LOW();
+                (void)W25Q_SpiByte(W25Q_CMD_PAGE_PROGRAM);
+                (void)W25Q_SpiByte((uint8_t)(addr >> 16));
+                (void)W25Q_SpiByte((uint8_t)(addr >> 8));
+                (void)W25Q_SpiByte((uint8_t)addr);
+                for (i = 0U; i < len; i++)
+                {
+                    (void)W25Q_SpiByte(pData[i]);
+                }
+                W25Q_CS_HIGH();
 
-            st = W25Q128_WaitReady(W25Q_PROG_TIMEOUT_MS);
+                st = W25Q128_WaitReady(W25Q_PROG_TIMEOUT_MS);
+            }
+            else
+            {
+                st = HAL_ERROR;                 /* 06h 后 WEL 没置位：写保护/命令被忽略 */
+            }
         }
 
         if (st == HAL_OK)
@@ -436,10 +483,19 @@ HAL_StatusTypeDef W25Q128_PageProgram(uint32_t addr, const uint8_t *pData, uint1
             return HAL_OK;
         }
 
-        UART_Printf("[W25Q] program timeout @0x%06lX try=%u busy=%lums sr=0x%02X\r\n",
-                    (unsigned long)addr, (unsigned)(attempt + 1U),
-                    (unsigned long)W25Q128_GetLastBusyMs(),
-                    (unsigned)W25Q128_ReadStatus1());
+        if (st == HAL_TIMEOUT)
+        {
+            UART_Printf("[W25Q] program timeout @0x%06lX try=%u busy=%lums sr=0x%02X\r\n",
+                        (unsigned long)addr, (unsigned)(attempt + 1U),
+                        (unsigned long)W25Q128_GetLastBusyMs(),
+                        (unsigned)W25Q128_ReadStatus1());
+        }
+        else
+        {
+            UART_Printf("[W25Q] program fail (WEL) @0x%06lX try=%u sr=0x%02X\r\n",
+                        (unsigned long)addr, (unsigned)(attempt + 1U),
+                        (unsigned)W25Q128_ReadStatus1());
+        }
         W25Q_SoftReset();
         W25Q_Delay1ms();
     }

@@ -6,5 +6,6 @@
 
 uint8_t AT24C02_ReadBytes(uint8_t memAddr, uint8_t *buf, uint16_t num);
 uint8_t AT24C02_WriteBytes(uint8_t memAddr, const uint8_t *buf, uint16_t num);
+uint8_t AT24C02_WriteBytesVerify(uint8_t memAddr, const uint8_t *buf, uint16_t num);
 
 #endif

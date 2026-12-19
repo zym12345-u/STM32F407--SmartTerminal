@@ -41,4 +41,14 @@ uint8_t AT24C02_ReadBytes(uint8_t memAddr, uint8_t *buf, uint16_t num);
 uint8_t AT24C02_WriteBytes(uint8_t memAddr, const uint8_t *buf, uint16_t num);
 
 
+/**
+  * 功    能：写后回读校验：写完后分段读回逐字节比对，用来发现写保护导致的静默丢弃
+  * 参    数：memAddr 起始存储地址 0x00~0xFF；buf 待写数据；num 字节数 1~256
+  * 返 回 值：0 = 写入且回读一致；1 = 参数越界/总线失败/写超时/回读不一致
+  * 补    充：24C02 没有状态寄存器，WP 拉高时写入会被静默忽略且仍回 ACK，
+  *            这是软件里唯一能发现"写保护/坏字节"的手段；代价是多 1 次读事务
+  */
+uint8_t AT24C02_WriteBytesVerify(uint8_t memAddr, const uint8_t *buf, uint16_t num);
+
+
 #endif /* __BSP_24C02_H */
