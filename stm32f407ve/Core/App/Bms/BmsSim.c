@@ -11,6 +11,7 @@
 #include "BmsSim.h"
 #include "BmsState.h"      /* P1-2 五态状态机：IDLE/CHARGE/DISCHARGE/PROTECT/RECOVER */
 #include "AlarmMgr.h"      /* P1-3 联锁：读报警快照的 interlockMask */
+#include "Filter.h"        /* P1-7 温度采样：3 点中值 + 一阶低通 */
 #include "usart.h"
 #include <string.h>
 
@@ -35,6 +36,7 @@ static uint16_t s_cellMv[BMS_CELL_MAX];
 static uint8_t  s_cellCount = BMS_CELL_MAX;
 static int32_t  s_currentMa;
 static int16_t  s_tempC10[BMS_TEMP_MAX];
+static MedianIir_t s_tempFilter[BMS_TEMP_MAX];   /* 每通道独立滤波器（P1-7） */
 static float    s_socF = 80.0f;
 static uint8_t  s_mosChgReq = 1U;
 static uint8_t  s_mosDsgReq = 1U;
@@ -51,6 +53,7 @@ static osTimerId_t s_timer;
 static void BmsSim_Recalc(void)
 {
     uint8_t  i;
+    int16_t  tempFilt[BMS_TEMP_MAX];
     uint16_t sum = 0U;
     uint16_t maxMv = 0U;
     uint16_t minMv = 0xFFFFU;
@@ -84,10 +87,12 @@ static void BmsSim_Recalc(void)
         flags |= BMS_PF_OC;
     }
 
+    /* 温度先过滤再判定：注入的 s_tempC10 是"传感器原始值"，保护与发布都用滤波输出 */
     for (i = 0U; i < BMS_TEMP_MAX; i++)
     {
-        if (s_tempC10[i] > BMS_OT_C10) flags |= BMS_PF_OT;
-        if (s_tempC10[i] < BMS_UT_C10) flags |= BMS_PF_UT;
+        tempFilt[i] = (int16_t)Filter_Update(&s_tempFilter[i], (int32_t)s_tempC10[i]);
+        if (tempFilt[i] > BMS_OT_C10) flags |= BMS_PF_OT;
+        if (tempFilt[i] < BMS_UT_C10) flags |= BMS_PF_UT;
     }
 
     if ((uint16_t)(maxMv - minMv) > BMS_IMBALANCE_MV)
@@ -154,7 +159,7 @@ static void BmsSim_Recalc(void)
     g_bmsData.currentMa   = s_currentMa;
     for (i = 0U; i < BMS_TEMP_MAX; i++)
     {
-        g_bmsData.tempC10[i] = s_tempC10[i];
+        g_bmsData.tempC10[i] = tempFilt[i];
     }
     g_bmsData.soc         = (uint8_t)(s_socF + 0.5f);
     g_bmsData.soh         = 100U;
@@ -212,6 +217,8 @@ void BmsSim_Init(void)
     s_currentMa = 0;
     s_tempC10[0] = 250;
     s_tempC10[1] = 248;
+    Filter_Init(&s_tempFilter[0], s_tempC10[0]);
+    Filter_Init(&s_tempFilter[1], s_tempC10[1]);
     s_socF = 80.0f;
     s_mosChgReq = 1U;
     s_mosDsgReq = 1U;

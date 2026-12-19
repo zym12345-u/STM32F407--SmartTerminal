@@ -35,6 +35,7 @@
 #include "bsp_RS485.h"          /*BMS_SOURCE_RS485：判断仿真注入是否有效*/
 #include "AlarmMgr.h"           /*bms status 附带报警快照，供回归脚本断言*/
 #include "ParamStore.h"         /*param 命令：参数双备份查看/修改/故障注入*/
+#include "PerfLat.h"            /*perf 命令：DWT 测中断响应与任务切换耗时*/
 #include "bsp_LCD_ILI9341.h"
 #include <stdio.h>
 #include <string.h>
@@ -397,6 +398,14 @@ static void Command_HandleLine(const char *line)
   {
     Wifi_PostAtProbe(line + 3);
     UART_Printf("[CMD] at queued: %s\r\n", line + 3);
+    PowerMgr_Feed();
+    return;
+  }
+
+  /*调试：perf 用 DWT 周期计数器实测中断响应延迟与任务切换耗时（不依赖示波器）*/
+  if (strcmp(line, "perf") == 0)
+  {
+    PerfLat_Run();
     PowerMgr_Feed();
     return;
   }

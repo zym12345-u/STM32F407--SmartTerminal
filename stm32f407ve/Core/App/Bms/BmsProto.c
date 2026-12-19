@@ -32,12 +32,16 @@
 #include "BmsData.h"
 #include "BmsProto.h"
 #include "BmsState.h"
+#include "Filter.h"        /* P1-7 真板温度同样过 3 点中值 + 一阶低通 */
 #include "usart.h"
 
 #define BMS_FRAME_CELLS      5U      /* FUN=02 帧固定带 5 节（本板 5 串） */
 
 /*读 BMS 数据请求：A8 11 02 01 00 44（地址 A8、功能码 02=读全部、参数 01/00、校验 44）*/
 const uint8_t g_bmsReqFrame[BMS_PROTO_REQ_LEN] = {0xA8U, 0x11U, 0x02U, 0x01U, 0x00U, 0x44U};
+
+/* 真板温度滤波状态：零初始化 primed=0，首个有效帧自动装载（不经过假阶跃） */
+static MedianIir_t s_tempFilter;
 
 /**
   * 功    能：校验应答帧的 8 位累加和——SLMC607 厂家协议，整帧（含校验字节）相加应为 0。
@@ -79,9 +83,16 @@ static void BmsProto_Publish(const uint16_t *cells, uint16_t packMv, int16_t cur
 {
     uint16_t maxMv = cells[0];
     uint16_t minMv = cells[0];
+    int16_t  tempFiltered = 0;
     uint8_t  i;
     uint8_t  st;
     AlarmSnapshot_t alm;
+
+    /* 温度有效才进滤波器；无效帧保留上一次滤波值（与原来的"保留旧值"语义一致） */
+    if (tempValid != 0U)
+    {
+        tempFiltered = (int16_t)Filter_Update(&s_tempFilter, (int32_t)tempC10);
+    }
 
     for (i = 1U; i < BMS_FRAME_CELLS; i++)
     {
@@ -115,7 +126,7 @@ static void BmsProto_Publish(const uint16_t *cells, uint16_t packMv, int16_t cur
     g_bmsData.currentMa    = (int32_t)currentMa;
     if (tempValid != 0U)
     {
-        g_bmsData.tempC10[0] = tempC10;
+        g_bmsData.tempC10[0] = tempFiltered;
     }
     g_bmsData.soc          = soc;
     g_bmsData.soh          = 100U;

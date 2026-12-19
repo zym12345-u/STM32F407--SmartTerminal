@@ -76,13 +76,45 @@ function Invoke-RealStep {
 $script:Emu = @{
     Cell   = @(3700, 3700, 3700, 3700, 3700)
     Cur    = 0
-    Temp   = @(250, 248)
+    Temp   = @(250, 248)          # 滤波后温度（对外发布值）
+    TempRaw = @(250, 248)         # 注入的原始温度（等于传感器读数）
+    TempWin = @(@(250, 250, 250), @(248, 248, 248))
+    TempIdx = @(0, 0)
+    TempYQ8 = @((250 * 256), (248 * 256))
     Link   = $true
     Seq    = 0
     Active = 0
     State  = 0          # BMS_ST_IDLE
     RecoverStart = 0
     Now    = 0          # 虚拟毫秒时钟，配合 WaitMs 模拟状态机迁移
+}
+
+# C 风格整数除法（向 0 截断），用于复现 Filter.c 的 Q8 定点运算
+function Emu-TruncDiv {
+    param([int]$A, [int]$B)
+    return [int]([Math]::Truncate([double]$A / [double]$B))
+}
+
+# 温度滤波一拍：3 点中值 + Q8 一阶低通（α=1/4），与 Filter.c 逐位一致
+function Emu-TempTick {
+    $s = $script:Emu
+    for ($ch = 0; $ch -lt 2; $ch++) {
+        $win = @($s.TempWin[$ch][0], $s.TempWin[$ch][1], $s.TempWin[$ch][2])
+        $idx = [int]$s.TempIdx[$ch]
+        $win[$idx] = [int]$s.TempRaw[$ch]
+        $s.TempWin[$ch] = $win
+        $s.TempIdx[$ch] = ($idx + 1) % 3
+        $arr = @($win[0], $win[1], $win[2]) | Sort-Object
+        $med = [int]$arr[1]
+        $y = [int]$s.TempYQ8[$ch]
+        $y = $y + (Emu-TruncDiv ($med * 256 - $y) 4)
+        $s.TempYQ8[$ch] = $y
+        if ($y -ge 0) {
+            $s.Temp[$ch] = Emu-TruncDiv ($y + 128) 256
+        } else {
+            $s.Temp[$ch] = Emu-TruncDiv ($y - 128) 256
+        }
+    }
 }
 
 function Emu-ProtectFlags {
@@ -220,6 +252,8 @@ function Emu-Advance {
         $tick = if ($left -ge 200) { 200 } else { $left }
         $script:Emu.Now += $tick
         $left -= $tick
+        if ($tick -eq 200) { Emu-TempTick }   # BmsSim 定时器 200ms 一拍，只在这拍推滤波
+        Emu-UpdateAlarms
         Emu-EvalState
     }
 }
@@ -281,7 +315,7 @@ function Invoke-EmuStep {
     elseif ($cmd -match '^bms\s+temp\s+(\d+)\s+(-?\d+)$') {
         $idx = [int]$Matches[1]; $c10 = [int]$Matches[2]
         if (($idx -ge 1) -and ($idx -le 2) -and ($c10 -ge -400) -and ($c10 -le 1000)) {
-            $script:Emu.Temp[$idx - 1] = $c10
+            $script:Emu.TempRaw[$idx - 1] = $c10
             $out = "[BMS] temp$idx = $c10 x10C"
         } else {
             $out = "[CMD] usage: bms temp <1-2> <-400-1000>"
@@ -307,12 +341,16 @@ function Invoke-EmuStep {
 }
 
 function Reset-Emu {
-    $script:Emu.Cell   = @(3700, 3700, 3700, 3700, 3700)
-    $script:Emu.Cur    = 0
-    $script:Emu.Temp   = @(250, 248)
-    $script:Emu.Link   = $true
-    $script:Emu.Active = 0
-    $script:Emu.State  = 0
+    $script:Emu.Cell    = @(3700, 3700, 3700, 3700, 3700)
+    $script:Emu.Cur     = 0
+    $script:Emu.Temp    = @(250, 248)
+    $script:Emu.TempRaw = @(250, 248)
+    $script:Emu.TempWin = @(@(250, 250, 250), @(248, 248, 248))
+    $script:Emu.TempIdx = @(0, 0)
+    $script:Emu.TempYQ8 = @((250 * 256), (248 * 256))
+    $script:Emu.Link    = $true
+    $script:Emu.Active  = 0
+    $script:Emu.State   = 0
     $script:Emu.RecoverStart = 0
 }
 
@@ -429,11 +467,13 @@ $script:Cases = @(
     @{
         Id = "R04"; Name = "过温与低温 - 联锁禁充放"
         Steps = @(
-            @{ Cmd = "bms temp 1 600"; WaitMs = 1000 },
+            # P1-7 起温度先过 3 点中值 + α=1/4 一阶低通：25→60℃ 约 8 拍(1.6s)越过 OT 阈值，
+            # 再留 500ms 报警轮询 + 余量，等待从 1000ms 加到 2600/3000/1600ms
+            @{ Cmd = "bms temp 1 600"; WaitMs = 2600 },
             @{ Cmd = "bms status"; Expect = @('il=0x03', 'dtc=0x0104'); MaskSet = 0x0008 },
-            @{ Cmd = "bms temp 1 -50"; WaitMs = 1000 },
+            @{ Cmd = "bms temp 1 -50"; WaitMs = 3000 },
             @{ Cmd = "bms status"; Expect = @('il=0x03', 'dtc=0x0105'); MaskSet = 0x0010; MaskClear = 0x0008 },
-            @{ Cmd = "bms temp 1 250"; WaitMs = 1000 },
+            @{ Cmd = "bms temp 1 250"; WaitMs = 1600 },
             @{ Cmd = "bms status"; Expect = @('il=0x00', 'state=4'); MaskClear = 0x0010 }
         )
     },
