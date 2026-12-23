@@ -62,6 +62,12 @@
 #define W25Q_PROG_TIMEOUT_MS    50U     /* 实测 2ms，50ms 覆盖 WiFi 收包期间的抖动 */
 #define W25Q_SPI_BYTE_TIMEOUT   100U    /* 单字节 HAL 超时(10.5MHz 下 1 字节 <1us) */
 
+/*忙等的兜底出口：按"转了多少圈"计数，不依赖任何时钟源。
+ * 依据：DWT 的 CYCCNT 若停走，(now-t0) 恒为 0，所有"周期差 < 上限"的循环都会变成死循环，
+ * 且循环里还在报心跳、看门狗不会咬 —— 表现就是整机静默但 CPU 在跑（2026-12-23 真机现象）。
+ * 2000 万圈在 168MHz 下约 0.5s，比正常路径宽松得多，只在时钟异常时才起作用。*/
+#define W25Q_SPIN_GUARD         20000000UL
+
 /*CS = PC13，软件 NSS*/
 #define W25Q_CS_LOW()    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_RESET)
 #define W25Q_CS_HIGH()   HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_SET)
@@ -94,41 +100,48 @@ static uint8_t W25Q_SpiByte(uint8_t tx)
     return rx;
 }
 
-/*每毫秒对应的 DWT 周期数，168MHz 下是 168000*/
-#define W25Q_CYCLES_PER_MS   (SystemCoreClock / 1000U)
-
 /**
-  * 功    能：取 DWT 的周期计数，顺带确保 CYCCNT 已经开起来
+  * 功    能：取 DWT 的周期计数，顺带确保 TRCENA 与 CYCCNT 使能位都置上
   * 参    数：无
   * 返 回 值：CPU 周期数，32 位，@168MHz 约 25.5 秒回绕一次
-  * 补    充：等待超时一律比较【周期差】，不要先除成毫秒 ——
-  *            CYCCNT/168000 得到的是一个 0~25565 的短计数器，每 25.5 秒回绕；
-  *            若起点采在回绕前、终点采在回绕后，毫秒差会算成天文数字，
-  *            把还在忙的擦除误判成超时（2026-11-01 真机踩到：误判后紧跟的读全是 0xFF，
-  *            LittleFS 被判空白自动格式化，WiFi 凭据被擦）
-  *            周期差在无符号 32 位下能跨一次回绕，所以等待时长必须远小于 25.5 秒
+  * 补    充：只用于诊断打印，本文件的等待**不再依赖它**（见下面的说明）。
+  *            [2026-12-23] 原来这里判断 `CYCCNTENA==0` 才去置 TRCENA，留下一个洞：
+  *            若调试器把 DEMCR.TRCENA 清掉、而 CTRL 的使能位还留着 1，这个分支会被跳过，
+  *            CYCCNT 就永远不走。真机实测同一镜像有时 `cyccnt alive`、有时停走，
+  *            正常的擦除耗时也打印成 `busy 0 ms`（正常 39ms），就是这种半使能状态。
+  *            现在无条件置两位，去掉这个洞。
   */
 static uint32_t W25Q_NowCycles(void)
 {
-    if ((DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) == 0U)
-    {
-        CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-        DWT->CTRL      |= DWT_CTRL_CYCCNTENA_Msk;
-    }
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CTRL        |= DWT_CTRL_CYCCNTENA_Msk;
     return DWT->CYCCNT;
 }
 
 /**
-  * 功    能：boot 阶段可用的毫秒延时，靠 DWT 忙等，不清零计数器（和 WaitReady 共用同一时基）
+  * 功    能：boot 阶段可用的毫秒延时，用 HAL 的 1ms 时基（TIM4）忙等
   * 参    数：ms  延时长度，单位 ms，本工程只用 300
   * 返 回 值：无
-  * 补    充：DWT 忙等，不清零 CYCCNT，与 WaitReady 共用同一时基
+  * 补    充：[2026-12-23] 时基从 DWT 换成 HAL tick，原因有两个：
+  *            ①DWT 的 CYCCNT 在本板会间歇性停走（见 W25Q_NowCycles 的说明），
+  *              停走时"周期差 < 上限"恒不成立，这个函数就变成死循环，
+  *              而 boot 阶段看门狗还没起来，整机永久静默 —— 这正是那个启动卡死 bug；
+  *            ②HAL tick 现在可靠了：TICK_INT_PRIORITY 改成 0 之后，TIM4 中断
+  *              不会被任何 FreeRTOS 临界区（BASEPRI=0x50）挡住。
+  *            仍保留按圈数的兜底出口：万一 tick 也不走，少等一点也别死等。
   */
 static void W25Q_DelayMsBoot(uint32_t ms)
 {
-    uint32_t t0     = W25Q_NowCycles();
-    uint32_t cycles = ms * W25Q_CYCLES_PER_MS;
-    while ((W25Q_NowCycles() - t0) < cycles) { }
+    uint32_t t0    = HAL_GetTick();
+    uint32_t spins = 0U;
+
+    while ((HAL_GetTick() - t0) < ms)
+    {
+        if (++spins >= W25Q_SPIN_GUARD)
+        {
+            break;      /* tick 异常：按圈数退出，宁可少等也不死等 */
+        }
+    }
 }
 
 /**
@@ -177,8 +190,8 @@ uint8_t W25Q128_ReadStatus1(void)
 HAL_StatusTypeDef W25Q128_WaitReady(uint32_t timeoutMs)
 {
     uint8_t  st;
-    uint32_t t0      = W25Q_NowCycles();
-    uint32_t timeout = timeoutMs * W25Q_CYCLES_PER_MS;   /*超时换算成周期数，全程比较周期差*/
+    uint32_t t0    = HAL_GetTick();
+    uint32_t iters = 0U;                    /*兜底：tick 失效时按圈数退出*/
 
     /*入口必报：只在循环里报时，快响应路径全程零心跳*/
     Watchdog_Heartbeat(WDT_TASK_STORAGE);
@@ -191,15 +204,15 @@ HAL_StatusTypeDef W25Q128_WaitReady(uint32_t timeoutMs)
         if ((st & 0x01U) == 0U)                 /* BUSY 清零 */
         {
             W25Q_CS_HIGH();
-            s_lastBusyMs = (W25Q_NowCycles() - t0) / W25Q_CYCLES_PER_MS;
+            s_lastBusyMs = HAL_GetTick() - t0;
             return HAL_OK;
         }
         Watchdog_Heartbeat(WDT_TASK_STORAGE);   /* 长等待期间补报心跳 */
         W25Q_Delay1ms();
-    } while ((W25Q_NowCycles() - t0) < timeout);
+    } while (((HAL_GetTick() - t0) < timeoutMs) && (++iters < (timeoutMs * 4U)));
 
     W25Q_CS_HIGH();
-    s_lastBusyMs = (W25Q_NowCycles() - t0) / W25Q_CYCLES_PER_MS;
+    s_lastBusyMs = HAL_GetTick() - t0;
     return HAL_TIMEOUT;                         /* 超时返回，不死等 */
 }
 
@@ -255,6 +268,29 @@ static void W25Q_SoftReset(void)
     (void)W25Q_SpiByte(0x99U);          /* Reset Device */
     W25Q_CS_HIGH();
     W25Q_Delay1ms();                     /* tRST 约 30us，1ms 足够 */
+}
+
+/**
+  * 功    能：把 W25Q 从"上一条命令没走完"的残留状态赶回空闲，建立链路前必做一次
+  * 参    数：无
+  * 返 回 值：无
+  * 补    充：RST 只复位 MCU，不复位 Flash 芯片的电源。若上一次运行把一条命令停在半途
+  *            （CS 停在低电平、或命令码只发了一半），芯片会认为还在同一条命令里，
+  *            后面每条新命令都被当成"上一条的续传"，ID 全读成 0xFF，
+  *            而且只有整板断电才能恢复 —— 对出货产品是不可接受的失效模式。
+  *            两步自救：①CS 拉高 + 8 拍哑元时钟，把可能还停在移位中途的从机赶回空闲；
+  *                      ②66h/99h 软复位，终止芯片内部正在进行的擦/写、清残留命令状态。
+  */
+static void W25Q_BusRecover(void)
+{
+    uint8_t i;
+
+    W25Q_CS_HIGH();                     /* 先抬高 CS：强制结束任何未收尾的命令帧 */
+    for (i = 0U; i < 8U; i++)
+    {
+        (void)W25Q_SpiByte(0xFFU);      /* CS 高电平期间发哑元，只出时钟不给命令 */
+    }
+    W25Q_SoftReset();
 }
 
 /**
@@ -572,14 +608,50 @@ uint8_t W25Q128_Init(void)
     }
     UART_Printf("[W25Q] init: spi ok\r\n");       /* 分段留痕：定位卡在哪一步 */
 
+    /*时基自检：后面所有超时都建立在"tick 在走"或"CYCCNT 在走"之上。
+     * HAL tick 停走会让 HAL 的超时判断（HAL_GetTick 驱动的）永远不成立，变成死等；
+     * CYCCNT 停走会让按周期差计时的忙等永远退不出去。两者都曾在本板造成静默卡死，
+     * 所以每次启动各测一次，坏了一眼能看出来。
+     * 2026-12-23 实测到的成因：调度器启动前 FreeRTOS 的临界区会把 BASEPRI 停在 0x50，
+     * 而 TIM4 那时是优先级 15，正好被挡住 —— 见 stm32f4xx_hal_conf.h 的 TICK_INT_PRIORITY。*/
+    {
+        uint32_t tick0 = HAL_GetTick();
+        uint32_t cyc0  = W25Q_NowCycles();
+        uint32_t spin  = 0U;
+
+        while ((HAL_GetTick() == tick0) && (spin < 5000000U))
+        {
+            spin++;
+        }
+        UART_Printf("[W25Q] timebase: tick %s, cyccnt %s (d=%lu) TIM4PRIO=%u BASEPRI=0x%02lX\r\n",
+                    (HAL_GetTick() != tick0) ? "alive" : "STALLED",
+                    ((W25Q_NowCycles() - cyc0) != 0U) ? "alive" : "STALLED",
+                    (unsigned long)(W25Q_NowCycles() - cyc0),
+                    (unsigned)(NVIC->IP[TIM4_IRQn] >> 4),
+                    (unsigned long)__get_BASEPRI());
+    }
+
     /*上电稳定延时 300ms，DWT 忙等不依赖 HAL tick*/
     W25Q_DelayMsBoot(300U);
     UART_Printf("[W25Q] init: delay ok\r\n");     /* 分段留痕：定位卡在哪一步 */
+
+    /*建链路前先做一次总线/芯片复位：不指望芯片从上一次的残留命令里自己恢复*/
+    W25Q_BusRecover();
 
     /*两条 ID 命令交叉验证，全对才算链路通*/
     {
         uint32_t jedec = W25Q128_ReadJedecId();
         uint16_t dev   = W25Q128_ReadDeviceId();
+
+        if ((jedec != W25Q128_JEDEC_ID_EXPECT) || (dev != W25Q128_DEVICE_ID_EXPECT))
+        {
+            /*读不对先救一次再重读：芯片停在半条命令里时，软复位后通常能恢复*/
+            UART_Printf("[W25Q] id mismatch (0x%06lX/0x%04X), recover & retry\r\n",
+                        (unsigned long)jedec, (unsigned)dev);
+            W25Q_BusRecover();
+            jedec = W25Q128_ReadJedecId();
+            dev   = W25Q128_ReadDeviceId();
+        }
 
         UART_Printf("[W25Q] JEDEC ID(0x9F) = 0x%06lX (expect 0x%06lX)\r\n",
                     (unsigned long)jedec, (unsigned long)W25Q128_JEDEC_ID_EXPECT);
