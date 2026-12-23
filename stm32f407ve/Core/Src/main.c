@@ -46,6 +46,18 @@ void MX_FREERTOS_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+/*【2026-12-23】编译期护栏：HAL 的 1ms 时基中断(TIM4)优先级必须高于
+ * configMAX_SYSCALL_INTERRUPT_PRIORITY。
+ * 原因：FreeRTOS 的 taskENTER_CRITICAL 用 BASEPRI 屏蔽优先级 >= 该值的中断，而
+ * uxCriticalNesting 的静态初值是 0xAAAAAAAA —— 调度器启动前成对 enter/exit 之后它回不到 0，
+ * BASEPRI 就一直停在 0x50，直到第一个任务被 SVC 拉起为止。时基中断若落在这条线以下，
+ * 整个启动阶段 uwTick 不跳，所有 HAL 超时（SPI/UART/Flash BUSY）都退化成永久死等。
+ * 2026-12-23 真机启动卡死在 `[W25Q] init: spi ok` 就是这么来的，详见
+ * 对话文件/08_规格/问题记录_仿真固件启动卡死_2026-12-23.md。
+ * 放这里而不是 stm32f4xx_hal_conf.h：那个文件会被 CubeMX 重新生成覆盖，USER CODE 段会保留。 */
+#if (TICK_INT_PRIORITY >= configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY)
+#error "TICK_INT_PRIORITY must be < configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY, otherwise the HAL timebase is masked by BASEPRI before the scheduler starts"
+#endif
 /* USER CODE END 0 */
 
 /**
