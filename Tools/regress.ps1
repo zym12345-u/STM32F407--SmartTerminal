@@ -36,7 +36,11 @@ function Connect-Port {
     $sp = New-Object System.IO.Ports.SerialPort $Name, $BaudRate, 'None', 8, 'One'
     $sp.ReadTimeout = 100
     $sp.WriteTimeout = 1000
-    $sp.DtrEnable = $true
+    # 【DTR 必须保持低电平】2026-12-23 真机实测：本板 DTR 经自动复位电路接到 NRST，
+    # DTR 拉高会把 MCU 按在复位状态 —— 打开串口后 8 秒零输出，前置检查必然失败。
+    # 原写法 $sp.DtrEnable = $true 是照搬 ESP 系例程留下的，对本板是错的。
+    $sp.DtrEnable = $false
+    $sp.RtsEnable = $false
     $sp.Open()
     $sp.DiscardInBuffer()
     return $sp
