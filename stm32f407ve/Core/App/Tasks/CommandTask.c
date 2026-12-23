@@ -35,6 +35,7 @@
 #include "bsp_RS485.h"          /*BMS_SOURCE_RS485：判断仿真注入是否有效*/
 #include "AlarmMgr.h"           /*bms status 附带报警快照，供回归脚本断言*/
 #include "ParamStore.h"         /*param 命令：参数双备份查看/修改/故障注入*/
+#include "bsp_24C02.h"          /*param raw：直接看 EEPROM 原始字节（排查持久化）*/
 #include "PerfLat.h"            /*perf 命令：DWT 测中断响应与任务切换耗时*/
 #include "bsp_LCD_ILI9341.h"
 #include <stdio.h>
@@ -200,6 +201,35 @@ static void Command_HandleParam(const char *arg)
                 (info.active == 0U) ? 'A' : 'B',
                 (info.validA != 0U) ? "ok" : "BAD", (unsigned long)info.seqA,
                 (info.validB != 0U) ? "ok" : "BAD", (unsigned long)info.seqB);
+    return;
+  }
+  if (strcmp(arg, "raw") == 0)
+  {
+    uint8_t ra[8] = {0};
+    uint8_t rb[8] = {0};
+    uint8_t i;
+
+    if (AT24C02_ReadBytes(0x00U, ra, 8U) != 0U)
+    {
+      UART_Printf("[PARAM] rawA read fail\r\n");
+      return;
+    }
+    if (AT24C02_ReadBytes(0x20U, rb, 8U) != 0U)
+    {
+      UART_Printf("[PARAM] rawB read fail\r\n");
+      return;
+    }
+    UART_Printf("[PARAM] rawA:");
+    for (i = 0U; i < 8U; i++)
+    {
+      UART_Printf(" %02X", (unsigned)ra[i]);
+    }
+    UART_Printf("\r\n[PARAM] rawB:");
+    for (i = 0U; i < 8U; i++)
+    {
+      UART_Printf(" %02X", (unsigned)rb[i]);
+    }
+    UART_Printf("\r\n");
     return;
   }
   if (sscanf(arg, "addr %d", &a) == 1)

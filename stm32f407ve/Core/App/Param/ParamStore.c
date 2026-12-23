@@ -470,9 +470,11 @@ void ParamStore_Init(void)
 
     if ((wrA == 0U) && (wrB == 0U))
     {
-        UART_Printf("[PARAM] boot: both %s -> defaults addr=%u, save ok (seq=%lu)\r\n",
-                    Param_BothName(stA, stB), (unsigned)def.mbAddr,
-                    (unsigned long)PARAM_SEQ_INIT);
+        UART_Printf("[PARAM] boot: both %s (A:%s B:%s rawA=%02X%02X%02X%02X rawB=%02X%02X%02X%02X) "
+                    "-> defaults addr=%u, save ok (seq=%lu)\r\n",
+                    Param_BothName(stA, stB), Param_StateName(stA), Param_StateName(stB),
+                    rawA[0], rawA[1], rawA[2], rawA[3], rawB[0], rawB[1], rawB[2], rawB[3],
+                    (unsigned)def.mbAddr, (unsigned long)PARAM_SEQ_INIT);
     }
     else if (wrA == 0U)
     {

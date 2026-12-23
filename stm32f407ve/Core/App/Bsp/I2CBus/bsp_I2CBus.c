@@ -49,6 +49,9 @@
  * 创建在 I2CBus_Init 里；内核未跑时 Lock/Unlock 直通(无并发)。 */
 static osMutexId_t s_busMutex = NULL;
 
+/* STOP 收尾等 BUSY 清零（定义在 I2CBus_Recovery 之后） */
+static uint8_t i2c_wait_idle(void);
+
 
 /**
   * 功    能：配 I2C1 的引脚(PB6/PB7 复用开漏 AF4)和时序寄存器(100kHz)
@@ -233,7 +236,34 @@ uint8_t I2CBus_WriteRaw(uint8_t addr8, const uint8_t *pData, uint16_t len)
 
     /* 停止信号 */
     I2C1->CR1 |= I2C_CR1_STOP;
-    return 0;
+    return i2c_wait_idle();
+}
+
+
+/* ══════════════════ STOP 收尾 ══════════════════
+ * 【为什么必须有这一步】写 CR1 的 STOP 位只是"请发停止位"，硬件要等当前那个
+ * 字节剩下半个时钟走完才真正把 SDA 拉高，BUSY 才会清零。【不等它完成就返回】，
+ * 下一条事务会在总线上叠到上一条的尾巴上：从机还停在上一次的读周期里往外送位，
+ * 主机却已经在发新地址 —— 结果是读回一串垃圾但每个字节的 RXNE 都正常置位，
+ * 函数于是"成功地"返回错数据。
+ * 2026-12-21 真机现场：24C02 上电自检(8B 读)之后紧接着的两份 32B 读全部读回
+ * 0xA1×N（0xA1 正是 0x50<<1|1 这个读地址字节），err 却一直是 0，参数被误判为
+ * "两份都坏"而用默认值覆盖，等于静默丢参数。
+ * 返回 0 = 总线已空闲；1 = 超时（已执行总线恢复）。
+ */
+static uint8_t i2c_wait_idle(void)
+{
+    uint32_t timeout = I2CBUS_TIMEOUT;
+
+    while ((I2C1->SR2 & I2C_SR2_BUSY) && timeout--)
+    {
+    }
+    if (timeout == 0U)
+    {
+        I2CBus_Recovery();
+        return 1U;
+    }
+    return 0U;
 }
 
 
@@ -263,8 +293,6 @@ static uint8_t i2c_read_phase(uint8_t *pData, uint16_t len)
         while (!(I2C1->SR1 & I2C_SR1_RXNE) && timeout--) { }
         if (timeout == 0) { return 1U; }
         pData[0] = (uint8_t)I2C1->DR;
-
-        I2C1->CR1 |= I2C_CR1_ACK;   /* 恢复 ACK */
     }
     else
     {
@@ -279,9 +307,23 @@ static uint8_t i2c_read_phase(uint8_t *pData, uint16_t len)
             pData[i] = (uint8_t)I2C1->DR;
         }
         I2C1->CR1 |= I2C_CR1_STOP;
-        I2C1->CR1 |= I2C_CR1_ACK;                     /* 恢复 ACK */
     }
-    return 0;
+
+    /* 【恢复 ACK 必须等 STOP 真正发完之后】
+     * 原来是把 STOP 和"恢复 ACK"连着写下去。问题在于：写 CR1.STOP 只是"请发停止位"，
+     * 最后一个字节的应答位还没移出去；此时立刻重新使能 ACK，硬件可能把本该 NACK
+     * 的末字节 ACK 掉 —— 从机于是认为主机还要继续读，继续往外送位并【把 SDA 拉低不放】。
+     * 主机的 BUSY 会正常清零（它自己认为 STOP 发完了），所以从表面看不出错；
+     * 但下一条事务是在一条被从机占住的线上做的，读回来全是垃圾。
+     * 2026-12-21 真机现场：24C02 自检 8B 读之后 SDA 恒为低，紧接着的读全部返回
+     * 0xA1×N（0xA1 = 读地址字节）且 err=0，参数被误判"两份都坏"而用默认值覆盖。 */
+    if (i2c_wait_idle() != 0U)
+    {
+        I2C1->CR1 |= I2C_CR1_ACK;
+        return 1U;
+    }
+    I2C1->CR1 |= I2C_CR1_ACK;
+    return 0U;
 }
 
 
@@ -411,6 +453,7 @@ uint8_t I2CBus_Probe(uint8_t addr8)
              * 不应答是【正常行为】，恰恰是 ACK 轮询在等的东西。 */
             I2C1->SR1 = (uint16_t)~I2C_SR1_AF;
             I2C1->CR1 |= I2C_CR1_STOP;
+            (void)i2c_wait_idle();
             return 1U;
         }
         if (sr1 & I2C_SR1_ADDR)
@@ -425,5 +468,6 @@ uint8_t I2CBus_Probe(uint8_t addr8)
     }
     (void)I2C1->SR1; (void)I2C1->SR2;   /* 清 ADDR */
     I2C1->CR1 |= I2C_CR1_STOP;
+    (void)i2c_wait_idle();
     return 0U;
 }
