@@ -52,3 +52,8 @@ __pycache__/
 .screenshots/
 debug.log
 *.log
+
+# ===== stm32f103_bms（F103 BMS 工程）编译产物 =====
+stm32f103_bms/OBJ/
+stm32f103_bms/User/*.uvopt
+stm32f103_bms/User/*.uvgui.*
