@@ -4,8 +4,8 @@
 $ErrorActionPreference = "Stop"
 $here   = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo   = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $here))
-$w25Dir = Join-Path $repo "stm32f407ve\Core\App\Bsp\W25Q128"
-$eeDir  = Join-Path $repo "stm32f407ve\Core\App\Bsp\24C02"
+$w25Dir = Join-Path $repo "stm32f407_hmi\Core\App\Bsp\W25Q128"
+$eeDir  = Join-Path $repo "stm32f407_hmi\Core\App\Bsp\24C02"
 $incW   = Join-Path $here "stub_w25q"
 $incE   = Join-Path $here "stub_24c02"
 $exeW   = Join-Path $env:TEMP "w25q128_host_test.exe"

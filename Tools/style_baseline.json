@@ -1,6 +1,6 @@
 {
     "files":  {
-                  "stm32f407ve/Core/App/Alarm/AlarmMgr.c":  {
+                  "stm32f407_hmi/Core/App/Alarm/AlarmMgr.c":  {
                                                                 "Brace":  0,
                                                                 "Tab":  0,
                                                                 "Long":  0,
@@ -8,7 +8,7 @@
                                                                 "NoHead":  0,
                                                                 "OneLine":  2
                                                             },
-                  "stm32f407ve/Core/App/Bsp/CommLog/comm_log.c":  {
+                  "stm32f407_hmi/Core/App/Bsp/CommLog/comm_log.c":  {
                                                                       "Brace":  0,
                                                                       "Tab":  0,
                                                                       "Long":  0,
@@ -16,7 +16,7 @@
                                                                       "NoHead":  0,
                                                                       "OneLine":  13
                                                                   },
-                  "stm32f407ve/Core/App/Bsp/DHT11/bsp_DHT11.c":  {
+                  "stm32f407_hmi/Core/App/Bsp/DHT11/bsp_DHT11.c":  {
                                                                      "Brace":  0,
                                                                      "Tab":  0,
                                                                      "Long":  0,
@@ -24,7 +24,7 @@
                                                                      "NoHead":  0,
                                                                      "OneLine":  1
                                                                  },
-                  "stm32f407ve/Core/App/Bsp/ESP8266/bsp_ESP8266.c":  {
+                  "stm32f407_hmi/Core/App/Bsp/ESP8266/bsp_ESP8266.c":  {
                                                                          "Brace":  0,
                                                                          "Tab":  0,
                                                                          "Long":  1,
@@ -32,7 +32,7 @@
                                                                          "NoHead":  0,
                                                                          "OneLine":  0
                                                                      },
-                  "stm32f407ve/Core/App/Bsp/I2CBus/bsp_I2CBus.c":  {
+                  "stm32f407_hmi/Core/App/Bsp/I2CBus/bsp_I2CBus.c":  {
                                                                        "Brace":  0,
                                                                        "Tab":  0,
                                                                        "Long":  0,
@@ -40,7 +40,7 @@
                                                                        "NoHead":  0,
                                                                        "OneLine":  19
                                                                    },
-                  "stm32f407ve/Core/App/Bsp/LCD_ILI9341/bsp_LCD_ILI9341.c":  {
+                  "stm32f407_hmi/Core/App/Bsp/LCD_ILI9341/bsp_LCD_ILI9341.c":  {
                                                                                  "Brace":  0,
                                                                                  "Tab":  0,
                                                                                  "Long":  3,
@@ -48,7 +48,7 @@
                                                                                  "NoHead":  0,
                                                                                  "OneLine":  0
                                                                              },
-                  "stm32f407ve/Core/App/Bsp/LCD_ILI9341/bsp_LCD_ILI9341.h":  {
+                  "stm32f407_hmi/Core/App/Bsp/LCD_ILI9341/bsp_LCD_ILI9341.h":  {
                                                                                  "Brace":  0,
                                                                                  "Tab":  0,
                                                                                  "Long":  12,
@@ -56,7 +56,7 @@
                                                                                  "NoHead":  1,
                                                                                  "OneLine":  0
                                                                              },
-                  "stm32f407ve/Core/App/Bsp/LCD_ILI9341/bsp_LcdDma.c":  {
+                  "stm32f407_hmi/Core/App/Bsp/LCD_ILI9341/bsp_LcdDma.c":  {
                                                                             "Brace":  0,
                                                                             "Tab":  0,
                                                                             "Long":  0,
@@ -64,7 +64,7 @@
                                                                             "NoHead":  0,
                                                                             "OneLine":  1
                                                                         },
-                  "stm32f407ve/Core/App/Bsp/LCD_ILI9341/bsp_LcdDraw.c":  {
+                  "stm32f407_hmi/Core/App/Bsp/LCD_ILI9341/bsp_LcdDraw.c":  {
                                                                              "Brace":  0,
                                                                              "Tab":  0,
                                                                              "Long":  1,
@@ -72,7 +72,7 @@
                                                                              "NoHead":  0,
                                                                              "OneLine":  0
                                                                          },
-                  "stm32f407ve/Core/App/Bsp/OTA/bsp_bootflag.c":  {
+                  "stm32f407_hmi/Core/App/Bsp/OTA/bsp_bootflag.c":  {
                                                                       "Brace":  0,
                                                                       "Tab":  0,
                                                                       "Long":  0,
@@ -80,7 +80,7 @@
                                                                       "NoHead":  0,
                                                                       "OneLine":  0
                                                                   },
-                  "stm32f407ve/Core/App/Bsp/Power/bsp_Power.h":  {
+                  "stm32f407_hmi/Core/App/Bsp/Power/bsp_Power.h":  {
                                                                      "Brace":  0,
                                                                      "Tab":  0,
                                                                      "Long":  0,
@@ -88,7 +88,7 @@
                                                                      "NoHead":  1,
                                                                      "OneLine":  0
                                                                  },
-                  "stm32f407ve/Core/App/Bsp/RS485/bsp_RS485.c":  {
+                  "stm32f407_hmi/Core/App/Bsp/RS485/bsp_RS485.c":  {
                                                                      "Brace":  0,
                                                                      "Tab":  0,
                                                                      "Long":  1,
@@ -96,7 +96,7 @@
                                                                      "NoHead":  0,
                                                                      "OneLine":  0
                                                                  },
-                  "stm32f407ve/Core/App/Bsp/SDCard/bsp_History.c":  {
+                  "stm32f407_hmi/Core/App/Bsp/SDCard/bsp_History.c":  {
                                                                         "Brace":  0,
                                                                         "Tab":  0,
                                                                         "Long":  0,
@@ -104,7 +104,7 @@
                                                                         "NoHead":  0,
                                                                         "OneLine":  2
                                                                     },
-                  "stm32f407ve/Core/App/Bsp/SDCard/bsp_SDCard.c":  {
+                  "stm32f407_hmi/Core/App/Bsp/SDCard/bsp_SDCard.c":  {
                                                                        "Brace":  0,
                                                                        "Tab":  0,
                                                                        "Long":  0,
@@ -112,7 +112,7 @@
                                                                        "NoHead":  0,
                                                                        "OneLine":  11
                                                                    },
-                  "stm32f407ve/Core/App/Bsp/W25Q128/bsp_W25Q128.c":  {
+                  "stm32f407_hmi/Core/App/Bsp/W25Q128/bsp_W25Q128.c":  {
                                                                          "Brace":  0,
                                                                          "Tab":  0,
                                                                          "Long":  0,
@@ -120,7 +120,7 @@
                                                                          "NoHead":  0,
                                                                          "OneLine":  3
                                                                      },
-                  "stm32f407ve/Core/App/Bsp/XPT2046/bsp_XPT2046.c":  {
+                  "stm32f407_hmi/Core/App/Bsp/XPT2046/bsp_XPT2046.c":  {
                                                                          "Brace":  0,
                                                                          "Tab":  0,
                                                                          "Long":  1,
@@ -128,7 +128,7 @@
                                                                          "NoHead":  0,
                                                                          "OneLine":  0
                                                                      },
-                  "stm32f407ve/Core/App/Bsp/XPT2046/bsp_XPT2046.h":  {
+                  "stm32f407_hmi/Core/App/Bsp/XPT2046/bsp_XPT2046.h":  {
                                                                          "Brace":  0,
                                                                          "Tab":  0,
                                                                          "Long":  0,
@@ -136,7 +136,7 @@
                                                                          "NoHead":  1,
                                                                          "OneLine":  0
                                                                      },
-                  "stm32f407ve/Core/App/Gui/GuiCommon.h":  {
+                  "stm32f407_hmi/Core/App/Gui/GuiCommon.h":  {
                                                                "Brace":  0,
                                                                "Tab":  0,
                                                                "Long":  0,
@@ -144,7 +144,7 @@
                                                                "NoHead":  0,
                                                                "OneLine":  0
                                                            },
-                  "stm32f407ve/Core/App/Gui/GuiMainScreen.c":  {
+                  "stm32f407_hmi/Core/App/Gui/GuiMainScreen.c":  {
                                                                    "Brace":  0,
                                                                    "Tab":  0,
                                                                    "Long":  0,
@@ -152,7 +152,7 @@
                                                                    "NoHead":  0,
                                                                    "OneLine":  0
                                                                },
-                  "stm32f407ve/Core/App/Gui/GuiOtaEntry.c":  {
+                  "stm32f407_hmi/Core/App/Gui/GuiOtaEntry.c":  {
                                                                  "Brace":  0,
                                                                  "Tab":  0,
                                                                  "Long":  0,
@@ -160,7 +160,7 @@
                                                                  "NoHead":  0,
                                                                  "OneLine":  0
                                                              },
-                  "stm32f407ve/Core/App/Gui/GuiOtaScreen.c":  {
+                  "stm32f407_hmi/Core/App/Gui/GuiOtaScreen.c":  {
                                                                   "Brace":  0,
                                                                   "Tab":  0,
                                                                   "Long":  0,
@@ -168,7 +168,7 @@
                                                                   "NoHead":  0,
                                                                   "OneLine":  0
                                                               },
-                  "stm32f407ve/Core/App/Gui/GuiOtaSerial.c":  {
+                  "stm32f407_hmi/Core/App/Gui/GuiOtaSerial.c":  {
                                                                   "Brace":  0,
                                                                   "Tab":  0,
                                                                   "Long":  0,
@@ -176,7 +176,7 @@
                                                                   "NoHead":  0,
                                                                   "OneLine":  0
                                                               },
-                  "stm32f407ve/Core/App/Gui/GuiOtaStatus.c":  {
+                  "stm32f407_hmi/Core/App/Gui/GuiOtaStatus.c":  {
                                                                   "Brace":  0,
                                                                   "Tab":  0,
                                                                   "Long":  0,
@@ -184,7 +184,7 @@
                                                                   "NoHead":  0,
                                                                   "OneLine":  0
                                                               },
-                  "stm32f407ve/Core/App/Gui/GuiWifiScreen.c":  {
+                  "stm32f407_hmi/Core/App/Gui/GuiWifiScreen.c":  {
                                                                    "Brace":  0,
                                                                    "Tab":  0,
                                                                    "Long":  1,
@@ -192,7 +192,7 @@
                                                                    "NoHead":  0,
                                                                    "OneLine":  4
                                                                },
-                  "stm32f407ve/Core/App/Tasks/CanTask.c":  {
+                  "stm32f407_hmi/Core/App/Tasks/CanTask.c":  {
                                                                "Brace":  0,
                                                                "Tab":  0,
                                                                "Long":  0,
@@ -200,7 +200,7 @@
                                                                "NoHead":  0,
                                                                "OneLine":  2
                                                            },
-                  "stm32f407ve/Core/App/Tasks/CommandTask.c":  {
+                  "stm32f407_hmi/Core/App/Tasks/CommandTask.c":  {
                                                                    "Brace":  0,
                                                                    "Tab":  0,
                                                                    "Long":  0,
@@ -208,7 +208,7 @@
                                                                    "NoHead":  0,
                                                                    "OneLine":  1
                                                                },
-                  "stm32f407ve/Core/App/Tasks/GuiTask.c":  {
+                  "stm32f407_hmi/Core/App/Tasks/GuiTask.c":  {
                                                                "Brace":  0,
                                                                "Tab":  0,
                                                                "Long":  0,
@@ -216,7 +216,7 @@
                                                                "NoHead":  0,
                                                                "OneLine":  0
                                                            },
-                  "stm32f407ve/Core/App/Tasks/KeyTask.c":  {
+                  "stm32f407_hmi/Core/App/Tasks/KeyTask.c":  {
                                                                "Brace":  0,
                                                                "Tab":  0,
                                                                "Long":  0,
@@ -224,7 +224,7 @@
                                                                "NoHead":  0,
                                                                "OneLine":  0
                                                            },
-                  "stm32f407ve/Core/App/Tasks/LEDTask.c":  {
+                  "stm32f407_hmi/Core/App/Tasks/LEDTask.c":  {
                                                                "Brace":  0,
                                                                "Tab":  0,
                                                                "Long":  0,
@@ -232,7 +232,7 @@
                                                                "NoHead":  0,
                                                                "OneLine":  0
                                                            },
-                  "stm32f407ve/Core/App/Tasks/ModbusTask.c":  {
+                  "stm32f407_hmi/Core/App/Tasks/ModbusTask.c":  {
                                                                   "Brace":  0,
                                                                   "Tab":  0,
                                                                   "Long":  1,
@@ -240,7 +240,7 @@
                                                                   "NoHead":  0,
                                                                   "OneLine":  2
                                                               },
-                  "stm32f407ve/Core/App/Tasks/SensorTask.c":  {
+                  "stm32f407_hmi/Core/App/Tasks/SensorTask.c":  {
                                                                   "Brace":  0,
                                                                   "Tab":  0,
                                                                   "Long":  0,
@@ -248,7 +248,7 @@
                                                                   "NoHead":  0,
                                                                   "OneLine":  0
                                                               },
-                  "stm32f407ve/Core/App/Types/PowerMgr.h":  {
+                  "stm32f407_hmi/Core/App/Types/PowerMgr.h":  {
                                                                 "Brace":  0,
                                                                 "Tab":  0,
                                                                 "Long":  0,
@@ -256,7 +256,7 @@
                                                                 "NoHead":  1,
                                                                 "OneLine":  0
                                                             },
-                  "stm32f407ve/Core/App/Types/Storage.h":  {
+                  "stm32f407_hmi/Core/App/Types/Storage.h":  {
                                                                "Brace":  0,
                                                                "Tab":  0,
                                                                "Long":  0,

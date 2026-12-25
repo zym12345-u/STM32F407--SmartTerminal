@@ -47,8 +47,8 @@
 ## 升级方式
 
 - **首次从 V1.4 升级到 V2.0**：必须先用 SWD 烧录 BootLoader + App；V1.4 没有 BootLoader，无法远程安装 boot 本身
-- **串口 IAP**：`python stm32f407ve/Tools/iap_upgrade.py <app.bin> -p COMx`
-- **WiFi OTA**：`python stm32f407ve/Tools/ota_serve.py`，屏幕 OTA 页点 Download，成功后复位
+- **串口 IAP**：`python stm32f407_hmi/Tools/iap_upgrade.py <app.bin> -p COMx`
+- **WiFi OTA**：`python stm32f407_hmi/Tools/ota_serve.py`，屏幕 OTA 页点 Download，成功后复位
 
 ## 已知限制
 

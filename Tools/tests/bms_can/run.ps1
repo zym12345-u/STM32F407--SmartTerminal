@@ -4,9 +4,9 @@
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $here))
-$src  = Join-Path $repo "stm32f407ve\Core\App\Bms\BmsCan.c"
-$incB = Join-Path $repo "stm32f407ve\Core\App\Bms"
-$incT = Join-Path $repo "stm32f407ve\Core\App\Types"
+$src  = Join-Path $repo "stm32f407_hmi\Core\App\Bms\BmsCan.c"
+$incB = Join-Path $repo "stm32f407_hmi\Core\App\Bms"
+$incT = Join-Path $repo "stm32f407_hmi\Core\App\Types"
 $out  = Join-Path $env:TEMP "bms_can_host_test.exe"
 
 & gcc -std=c99 -Wall -Wextra -Werror -I $incB -I $incT $src (Join-Path $here "bms_can_host_test.c") -o $out

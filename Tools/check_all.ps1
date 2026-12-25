@@ -25,7 +25,7 @@ $ErrorActionPreference = "Stop"
 
 $repo        = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $uv          = "D:\KeilMDK5\UV4\UV4.exe"
-$proj        = Join-Path $repo "stm32f407ve\MDK-ARM\stm32f407ve.uvprojx"
+$proj        = Join-Path $repo "stm32f407_hmi\MDK-ARM\stm32f407ve.uvprojx"
 $styleScript = Join-Path $repo ".trae\skills\stm32-app-architecture\scripts\check_style.ps1"
 $baseline    = Join-Path $repo "Tools\style_baseline.json"
 $cppCandidates = @(
@@ -168,7 +168,7 @@ else
             $incArgs += ("-I{0}" -f $fullInc)
         }
 
-        $appDir = Join-Path $repo "stm32f407ve\Core\App"
+        $appDir = Join-Path $repo "stm32f407_hmi\Core\App"
         $argList = @(
             "--enable=warning,style",
             "--inline-suppr",

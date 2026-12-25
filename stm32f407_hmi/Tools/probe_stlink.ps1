@@ -10,8 +10,8 @@
 #   3. 有的话直接连目标，读 Device ID（能读出来就说明 MCU 核心活着）
 #
 # 用法：
-#   powershell -ExecutionPolicy Bypass -File stm32f407ve\Tools\probe_stlink.ps1
-#   powershell -ExecutionPolicy Bypass -File stm32f407ve\Tools\probe_stlink.ps1 -Target stm32f4x
+#   powershell -ExecutionPolicy Bypass -File stm32f407_hmi\Tools\probe_stlink.ps1
+#   powershell -ExecutionPolicy Bypass -File stm32f407_hmi\Tools\probe_stlink.ps1 -Target stm32f4x
 #
 # 注意：目标板必须已上电；烧录口只接 GND/SWDIO/SWCLK（3.3V 视情况）。
 

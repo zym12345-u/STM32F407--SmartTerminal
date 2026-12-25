@@ -132,13 +132,13 @@
 ## 构建
 
 - Keil MDK5（AC5 编译器）
-  - App 工程：`stm32f407ve/MDK-ARM/stm32f407ve.uvprojx`
-  - BootLoader 工程：`stm32f407ve/MDK-ARM/BootLoader.uvprojx`
+  - App 工程：`stm32f407_hmi/MDK-ARM/stm32f407ve.uvprojx`
+  - BootLoader 工程：`stm32f407_hmi/MDK-ARM/BootLoader.uvprojx`
 - 当前固件指标（V2.4 / 固件 1.9，2026-11-18 重测）：
   - App：`Code=241400 (235.7KB) / RO=80056 (78.2KB) / RW=1332 (1.3KB) / ZI=121256 (118.4KB)`
   - BootLoader：`Code=8140 (7.9KB) / RO=424 (0.4KB) / RW=20B / ZI=5476 (5.3KB)`，远低于 48KB 分区
   - FreeRTOS 堆 32KB
-- OTA 工具：`stm32f407ve/Tools/iap_upgrade.py`（串口 IAP）、`stm32f407ve/Tools/ota_serve.py`（生成 `app.bin`/`app.meta` + 本地 HTTP 服务）；同目录另有 `ota_cutoff_server.py`（断流测试）、`ota_make_bad.py`（坏包测试）
+- OTA 工具：`stm32f407_hmi/Tools/iap_upgrade.py`（串口 IAP）、`stm32f407_hmi/Tools/ota_serve.py`（生成 `app.bin`/`app.meta` + 本地 HTTP 服务）；同目录另有 `ota_cutoff_server.py`（断流测试）、`ota_make_bad.py`（坏包测试）
 
 ## 调试入口
 
@@ -165,7 +165,7 @@ USART1（板载 USB-TTL，115200）输出全部运行日志：boot 复位源、�
 ## 仓库结构
 
 ```
-stm32f407ve/
+stm32f407_hmi/
   BootLoader/         BootLoader 工程（config/port/core 三层，无 HAL）
   Core/App/Tasks/     应用任务层
   Core/App/Bsp/       板级驱动（24C02/BH1750/CAN/DHT11/ESP8266/Font/I2CBus/IWDG/
