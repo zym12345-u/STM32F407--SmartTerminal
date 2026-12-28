@@ -370,7 +370,7 @@ u8 Enter_Ship_Mode(void)
     u8 ret=gRET_OK; 
     u8 rcd=0; 
 
-    rcd = IIC_ReadByte(BQ769xxAddr, SYS_CTRL1_RegAddr,  &Bq769xxReg.SysCtrl2.SysCtrl2Byte );
+    rcd = IIC_ReadByte(BQ769xxAddr, SYS_CTRL1_RegAddr,  &Bq769xxReg.SysCtrl1.SysCtrl1Byte );
     
     if(rcd!=gRET_OK)
     {
@@ -622,13 +622,13 @@ static void pack_temp_max_min(void)
 		 temp_min = gBMSData.BattPar.TempCell[0];
 		 for(ia=1;ia<gBMSConfig.Type.TempNum;ia++)
 		 {
-					if(temp_min < gBMSData.BattPar.TempCell[0])
+					if(temp_max < gBMSData.BattPar.TempCell[ia])
 					{
-							temp_min = gBMSData.BattPar.TempCell[0];
+							temp_max = gBMSData.BattPar.TempCell[ia];
 					}
-					if(temp_min > gBMSData.BattPar.TempCell[0])
+					if(temp_min > gBMSData.BattPar.TempCell[ia])
 					{
-							temp_min = gBMSData.BattPar.TempCell[0];
+							temp_min = gBMSData.BattPar.TempCell[ia];
 					}
 		 }
 		 gBMSData.BattPar.TempPackMax = temp_max;
