@@ -1,0 +1,27 @@
+# Keil 编译输出
+OBJ/
+build.log
+*.log
+
+# Keil 个人配置
+User/*.uvopt
+User/*.uvgui.*
+*.uvguix.*
+*.uvoptx
+
+# 编译中间文件
+*.o
+*.d
+*.crf
+*.lst
+*.dep
+*.axf
+*.htm
+*.lnp
+*.iex
+*.hex
+*.bin
+*.map
+
+# 原厂 Flash 备份（本地保留，不公开）
+backup/
