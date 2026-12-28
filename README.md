@@ -2,6 +2,8 @@
 
 基于 **STM32F407VET6 + FreeRTOS + LVGL** 的多任务环境监测终端：温湿度/光照采集、触摸屏 UI、WiFi 配网对时、RS485 Modbus RTU 从站、CAN 总线节点、串口 IAP / WiFi OTA、SDIO/FatFS 文件存储、独立看门狗任务健康监控。
 
+同仓库配套的 BMS 从机工程是 **`stm32f103_bms/`**（STM32F103C8T6 + BQ76920 5S，RS485 以 SLMC607 协议向本终端上报数据），说明见 [stm32f103_bms/README.md](stm32f103_bms/README.md)。
+
 > 个人学习/求职项目。所有架构取舍均在代码注释中写明理由，欢迎 issue 交流。
 >
 > **版本说明**：下文 `V1.0~V2.4` 是**项目阶段号**（功能里程碑），与**固件版本号**（App 遥测 `fw` 字段）并行演进：V2.3 对应固件 1.8、V2.4 对应固件 1.9（当前封版）。两者不是同一计数，不存在"版本回退"。
@@ -118,7 +120,8 @@
 | GUITask | 24 | LVGL 主循环 + 息屏管理 |
 | SensorTask | 24 | DHT11/BH1750 周期采集 |
 | WifiTask | 24 | ESP8266 状态机、配网、对时 |
-| ModbusTask | 24 | Modbus 帧处理（IDLE 中断唤醒） |
+| BmsMasterTask | 24 | SLMC607 BMS 真板主站（`BMS_SOURCE_RS485=1`，当前默认） |
+| ModbusTask | 24 | Modbus RTU 从站帧处理（`BMS_SOURCE_RS485=0` 时替代 BmsMasterTask） |
 | CanTask | 24 | CAN 收帧分发、心跳/传感器周期广播、总线状态轮询 |
 | LEDTask | 24 | LED 队列消费 |
 | KEYTask | 40 | 按键扫描 |
@@ -127,7 +130,9 @@
 | StatsTask | 8 | 栈水位/CPU 占比统计（编译开关 `STATS_TASK_ENABLE`，默认关闭） |
 | SdCardTask | 8 | TF 卡延后初始化 + 文件读写自检 |
 
-> 上表为当前 11 个业务任务（另有 Idle/Timer 系统任务）；历史阶段的"10 个任务"描述见各版本段，以本表为准。SensorTask 在采集瞬间临时提至 Realtime（48）保时序，稳态回落 Normal（24）。
+> 当前默认构建（`BMS_SOURCE_RS485=1`，宏定义在 `stm32f407_hmi/Core/App/Bsp/RS485/bsp_RS485.h`）共创建 **10 个常驻业务任务**：
+> `BmsMasterTask` 与 `ModbusTask` 二选一，`StatsTask`（`STATS_TASK_ENABLE`）默认关闭，打开后为 11 个；另有 Idle/Timer 系统任务。
+> 历史阶段的"10 个任务"描述见各版本段，以本表为准。SensorTask 在采集瞬间临时提至 Realtime（48）保时序，稳态回落 Normal（24）。
 
 ## 构建
 
