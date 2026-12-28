@@ -53,7 +53,5 @@ __pycache__/
 debug.log
 *.log
 
-# ===== stm32f103_bms（F103 BMS 工程）编译产物 =====
-stm32f103_bms/OBJ/
-stm32f103_bms/User/*.uvopt
-stm32f103_bms/User/*.uvgui.*
+# ===== stm32f103_bms 已拆为独立仓库 STM32F103--BMS，本地目录为嵌套克隆 =====
+stm32f103_bms/

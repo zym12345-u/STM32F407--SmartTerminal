@@ -2,7 +2,7 @@
 
 基于 **STM32F407VET6 + FreeRTOS + LVGL** 的多任务环境监测终端：温湿度/光照采集、触摸屏 UI、WiFi 配网对时、RS485 Modbus RTU 从站、CAN 总线节点、串口 IAP / WiFi OTA、SDIO/FatFS 文件存储、独立看门狗任务健康监控。
 
-同仓库配套的 BMS 从机工程是 **`stm32f103_bms/`**（STM32F103C8T6 + BQ76920 5S，RS485 以 SLMC607 协议向本终端上报数据），说明见 [stm32f103_bms/README.md](stm32f103_bms/README.md)。
+配套的 BMS 从机是独立仓库 **[STM32F103--BMS](https://github.com/zym12345-u/STM32F103--BMS)**（STM32F103C8T6 + BQ76920 5S，RS485 以 SLMC607 协议向本终端上报数据）。
 
 > 个人学习/求职项目。所有架构取舍均在代码注释中写明理由，欢迎 issue 交流。
 >
