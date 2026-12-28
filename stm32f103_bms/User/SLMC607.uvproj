@@ -350,7 +350,7 @@
               <MiscControls></MiscControls>
               <Define>STM32F10X_HD,USE_STDPERIPH_DRIVER</Define>
               <Undefine></Undefine>
-              <IncludePath>..\Libraries\STM32F10x_StdPeriph_Driver\inc;..\Libraries\CMSIS\CM3\CoreSupport;..\Libraries\CMSIS\CM3\DeviceSupport\ST\STM32F10x;..\OBJ;..\Source\App;..\Source\Drive;..\User</IncludePath>
+              <IncludePath>..\Libraries\STM32F10x_StdPeriph_Driver\inc;..\Libraries\CMSIS\CM3\CoreSupport;..\Libraries\CMSIS\CM3\DeviceSupport\ST\STM32F10x;..\OBJ;..\Source\App;..\Source\Bsp;..\User</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -542,89 +542,74 @@
               <FilePath>..\Source\App\main.c</FilePath>
             </File>
             <File>
-              <FileName>bq769xx.c</FileName>
+              <FileName>BmsConfig.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Source\App\bq769xx.c</FilePath>
+              <FilePath>..\Source\App\BmsConfig.c</FilePath>
             </File>
             <File>
-              <FileName>ConfigPara.c</FileName>
+              <FileName>BmsData.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Source\App\ConfigPara.c</FilePath>
+              <FilePath>..\Source\App\BmsData.c</FilePath>
             </File>
             <File>
-              <FileName>DataBase.c</FileName>
+              <FileName>Bq76920.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Source\App\DataBase.c</FilePath>
+              <FilePath>..\Source\App\Bq76920.c</FilePath>
             </File>
             <File>
-              <FileName>led.c</FileName>
+              <FileName>BmsSample.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Source\App\led.c</FilePath>
+              <FilePath>..\Source\App\BmsSample.c</FilePath>
             </File>
             <File>
-              <FileName>Rs485Data.c</FileName>
+              <FileName>BmsSoc.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Source\App\Rs485Data.c</FilePath>
+              <FilePath>..\Source\App\BmsSoc.c</FilePath>
             </File>
             <File>
-              <FileName>TaskFun.c</FileName>
+              <FileName>BmsBalance.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Source\App\TaskFun.c</FilePath>
+              <FilePath>..\Source\App\BmsBalance.c</FilePath>
             </File>
             <File>
-              <FileName>soc.c</FileName>
+              <FileName>BmsState.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Source\App\soc.c</FilePath>
+              <FilePath>..\Source\App\BmsState.c</FilePath>
+            </File>
+            <File>
+              <FileName>BmsProto.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Source\App\BmsProto.c</FilePath>
             </File>
           </Files>
         </Group>
         <Group>
-          <GroupName>Drive</GroupName>
+          <GroupName>Bsp</GroupName>
           <Files>
             <File>
-              <FileName>adc.c</FileName>
+              <FileName>bsp_delay.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Source\Drive\adc.c</FilePath>
+              <FilePath>..\Source\Bsp\bsp_delay.c</FilePath>
             </File>
             <File>
-              <FileName>delay.c</FileName>
+              <FileName>bsp_gpio.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Source\Drive\delay.c</FilePath>
+              <FilePath>..\Source\Bsp\bsp_gpio.c</FilePath>
             </File>
             <File>
-              <FileName>Flash.c</FileName>
+              <FileName>bsp_i2c.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Source\Drive\Flash.c</FilePath>
+              <FilePath>..\Source\Bsp\bsp_i2c.c</FilePath>
             </File>
             <File>
-              <FileName>gpio.c</FileName>
+              <FileName>bsp_tick.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Source\Drive\gpio.c</FilePath>
+              <FilePath>..\Source\Bsp\bsp_tick.c</FilePath>
             </File>
             <File>
-              <FileName>iic.c</FileName>
+              <FileName>bsp_usart2.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Source\Drive\iic.c</FilePath>
-            </File>
-            <File>
-              <FileName>sys.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Source\Drive\sys.c</FilePath>
-            </File>
-            <File>
-              <FileName>timer.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Source\Drive\timer.c</FilePath>
-            </File>
-            <File>
-              <FileName>usart.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Source\Drive\usart.c</FilePath>
-            </File>
-            <File>
-              <FileName>wdt.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Source\Drive\wdt.c</FilePath>
+              <FilePath>..\Source\Bsp\bsp_usart2.c</FilePath>
             </File>
           </Files>
         </Group>
