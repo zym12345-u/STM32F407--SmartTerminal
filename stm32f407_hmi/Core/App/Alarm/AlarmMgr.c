@@ -325,6 +325,12 @@ void Alarm_Poll(void)
                           (uint8_t)(tmin < ALM_TEMP_UT_SET_C10),
                           (uint8_t)(tmin > ALM_TEMP_UT_CLR_C10));
         }
+        else
+        {
+            /* 温度通道全部无效（如 TS1 未接）：直接清过温/低温，避免陈旧告警残留 */
+            Alarm_EvalBit(&act, ALM_BMS_OT, 0U, 1U);
+            Alarm_EvalBit(&act, ALM_BMS_UT, 0U, 1U);
+        }
 
         iabs = (b.currentMa >= 0) ? b.currentMa : -b.currentMa;
         Alarm_EvalBit(&act, ALM_BMS_OC,

@@ -41,6 +41,7 @@ typedef struct
     uint16_t deltaMv;                   /* 压差 mV */
     int32_t  currentMa;                 /* 电流 mA，正=放电，负=充电 */
     int16_t  tempC10[BMS_TEMP_MAX];     /* 温度 ×10 ℃ */
+    uint8_t  tempValid;                 /* TS1 温度有效：1=有效，0=传感器未接/无效 */
     uint8_t  soc;                       /* SOC 0~100 % */
     uint8_t  soh;                       /* SOH 0~100 %，当前固定 100 */
     uint8_t  state;                     /* BmsState_t */

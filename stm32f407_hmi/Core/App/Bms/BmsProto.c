@@ -69,7 +69,7 @@ static uint8_t BmsProto_ChecksumOk(const uint8_t *frame, uint16_t len)
   *            packMv     总压 mV
   *            currentMa  电流 mA，正=放电（调用方已由 BMS 的「负=放电」换算过来）
   *            tempC10    温度 ×10℃
-  *            tempValid  1=温度可信；0=未接 NTC 之类的异常值，保留上一次的值
+  *            tempValid  1=温度可信；0=未接 NTC 之类的异常值，发布哨兵 -450 并置无效
   *            soc        SOC 0~100 %
   *            balance    均衡位，bit0 = 第 1 节
   * 返 回 值：无
@@ -124,9 +124,16 @@ static void BmsProto_Publish(const uint16_t *cells, uint16_t packMv, int16_t cur
     g_bmsData.minCellMv    = minMv;
     g_bmsData.deltaMv      = (uint16_t)(maxMv - minMv);
     g_bmsData.currentMa    = (int32_t)currentMa;
+    g_bmsData.tempC10[1]   = -450;      /* 真协议只带 TS1，第二路填无效哨兵避免被当 0℃ 有效值 */
     if (tempValid != 0U)
     {
         g_bmsData.tempC10[0] = tempFiltered;
+        g_bmsData.tempValid  = 1U;
+    }
+    else
+    {
+        g_bmsData.tempC10[0] = -450;    /* 显式清掉旧温度，避免低温告警残留 */
+        g_bmsData.tempValid  = 0U;
     }
     g_bmsData.soc          = soc;
     g_bmsData.soh          = 100U;
@@ -192,6 +199,15 @@ uint8_t Bms_OnFrame(const uint8_t *frame, uint16_t len, uint8_t verbose)
         cellMv[i] = (uint16_t)(((uint16_t)d[i * 2U] << 8) | d[i * 2U + 1U]);  // 大端：高字节在前
     }
     packMv = (uint16_t)(((uint16_t)d[30] << 8) | d[31]);
+    if (packMv == 0U)
+    {
+        /* BMS 刚上电/复位后首帧尚未采样完成，全 0 帧直接丢弃，保留上一拍有效数据 */
+        if (verbose != 0U)
+        {
+            UART_Printf("[BMS] pack=0, drop\r\n");
+        }
+        return 0U;
+    }
 
     tempRaw = (uint16_t)(((uint16_t)d[32] << 8) | d[33]);
     tempC10 = (int16_t)((tempRaw & 0x8000U) ? -(int16_t)(tempRaw & 0x7FFFU) : (int16_t)tempRaw);  // bit15=符号位

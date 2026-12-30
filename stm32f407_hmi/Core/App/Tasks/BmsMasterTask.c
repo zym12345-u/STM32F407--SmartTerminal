@@ -60,15 +60,25 @@ static void StartBmsMasterTask(void *argument)
 
     for (;;)
     {
-        uint16_t cnt;
+        uint16_t cnt = 0U;
         uint16_t i;
         uint8_t  printNow = (printDiv == 0U) ? 1U : 0U;
+        uint8_t  gotFrame = 0U;
+        TickType_t tStart;
+
+        /* 清掉上一轮残留的 IDLE 通知，避免睡眠期间到达的回包把本轮提前唤醒 */
+        (void)xTaskNotifyWait(0U, 0U, NULL, 0U);
 
         RS485_Send(g_bmsReqFrame, BMS_PROTO_REQ_LEN);
         CommLog_PushHex(1U, g_bmsReqFrame, BMS_PROTO_REQ_LEN);   /*发方向入环：诊断页 485 tab 有帧可看*/
+        tStart = xTaskGetTickCount();
 
-        if (xTaskNotifyWait(0U, 0U, NULL, pdMS_TO_TICKS(150U)) == pdTRUE)
+        /* 150ms 窗口内等到完整 51 字节：空通知（自发 IDLE）继续等，避免提前醒来丢弃稍后的回包 */
+        for (;;)
         {
+            uint32_t elapsedMs;
+            uint32_t waitMs;
+
             cnt = RS485_RxCount();
             if ((cnt >= BMS_PROTO_RESP_LEN) && (cnt <= BMS_PROTO_BUF_MAX))
             {
@@ -82,21 +92,35 @@ static void StartBmsMasterTask(void *argument)
 
                 /*每帧都解析并发布；printNow 只决定要不要打串口，不影响数据刷新*/
                 (void)Bms_OnFrame(s_bmsFrame, cnt, printNow);
+                gotFrame = 1U;
+                break;
             }
-            else
+            if (cnt > BMS_PROTO_BUF_MAX)
             {
-                if (printNow != 0U)
-                {
-                    UART_Printf("[BMS] rx len=%u, drop\r\n", (unsigned)cnt);
-                }
-                RS485_RxFlush();
+                break;      /*超过接收缓冲上限，按噪声整帧丢弃*/
             }
+
+            elapsedMs = (uint32_t)(xTaskGetTickCount() - tStart);
+            if (elapsedMs >= (uint32_t)pdMS_TO_TICKS(150U))
+            {
+                break;
+            }
+            waitMs = (uint32_t)pdMS_TO_TICKS(150U) - elapsedMs;
+            (void)xTaskNotifyWait(0U, 0U, NULL, (TickType_t)waitMs);
         }
-        else
+
+        if (gotFrame == 0U)
         {
             if (printNow != 0U)
             {
-                UART_Printf("[BMS] timeout\r\n");
+                if (cnt > 0U)
+                {
+                    UART_Printf("[BMS] rx len=%u, drop\r\n", (unsigned)cnt);
+                }
+                else
+                {
+                    UART_Printf("[BMS] timeout\r\n");
+                }
             }
             RS485_RxFlush();
         }

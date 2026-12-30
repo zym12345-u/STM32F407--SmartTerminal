@@ -161,6 +161,7 @@ static void BmsSim_Recalc(void)
     {
         g_bmsData.tempC10[i] = tempFilt[i];
     }
+    g_bmsData.tempValid   = 1U;     /* 仿真两路温度都有效，不显示 NTC 未接警告 */
     g_bmsData.soc         = (uint8_t)(s_socF + 0.5f);
     g_bmsData.soh         = 100U;
     g_bmsData.protectFlags = flags;

@@ -622,5 +622,22 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
     RS485_RxByteISR(s_rxByte);   /*必须读 s_rxByte，那才是 HAL 写入的缓冲*/
   }
 }
+
+/**
+  * 功    能：串口错误回调：RS485 发生溢出/帧错后 HAL 会停掉接收，这里清标志并重新挂接收
+  * 参    数：huart  触发回调的串口句柄
+  * 返 回 值：无
+  * 补    充：ORE 等错误会让 HAL 中止 RX 中断且不再重挂，只处理 USART3；不恢复的话
+  *           总线恢复后仍只能收到 IDLE 空通知（rx len=0, drop）
+  */
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+  if(huart->Instance == USART3)
+  {
+    __HAL_UART_CLEAR_OREFLAG(&huart3);
+    huart->ErrorCode = HAL_UART_ERROR_NONE;
+    (void)HAL_UART_Receive_IT(&huart3, &s_rxByte, 1U);
+  }
+}
 /* USER CODE END 1 */
 

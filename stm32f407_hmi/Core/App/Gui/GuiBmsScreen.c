@@ -18,6 +18,7 @@ static lv_obj_t *s_curVal;
 static lv_obj_t *s_pwrVal;
 static lv_obj_t *s_stateVal;
 static lv_obj_t *s_alarmVal;
+static lv_obj_t *s_tempWarn;
 static lv_obj_t *s_cellLbl[BMS_CELL_MAX];
 static lv_obj_t *s_cellBar[BMS_CELL_MAX];
 
@@ -68,6 +69,15 @@ static void BmsRefreshTimerCb(lv_timer_t *timer)
     }
 
     Bms_GetSnapshot(&d);
+
+    if (d.tempValid == 0U)
+    {
+        lv_obj_clear_flag(s_tempWarn, LV_OBJ_FLAG_HIDDEN);
+    }
+    else
+    {
+        lv_obj_add_flag(s_tempWarn, LV_OBJ_FLAG_HIDDEN);
+    }
 
     snprintf(buf, sizeof(buf), "%u%%", (unsigned)d.soc);
     lv_label_set_text(s_socVal, buf);
@@ -171,6 +181,14 @@ void GUI_CreateBmsScreen(void)
     lv_obj_set_style_text_font(lbl, BSP_Font_Ui16(), 0);
     lv_obj_set_pos(lbl, 8, 4);
 
+    /* 标题右侧空位显示 TS1 温度传感器未接警告（不占额外行） */
+    s_tempWarn = lv_label_create(s_bmsScr);
+    lv_label_set_text(s_tempWarn, "NTC1 NOT CONNECTED");
+    lv_obj_set_style_text_color(s_tempWarn, COLOR_ACCENT_TEMP, 0);
+    lv_obj_set_style_text_font(s_tempWarn, BSP_Font_Ui12(), 0);
+    lv_obj_set_pos(s_tempWarn, 78, 6);
+    lv_obj_add_flag(s_tempWarn, LV_OBJ_FLAG_HIDDEN);
+
     btn = lv_btn_create(s_bmsScr);
     lv_obj_remove_style_all(btn);
     lv_obj_add_style(btn, &Gui_Styles()->btnWifi, 0);
@@ -237,10 +255,10 @@ void GUI_CreateBmsScreen(void)
     lv_obj_set_style_text_font(s_alarmVal, BSP_Font_Ui12(), 0);
     lv_obj_set_pos(s_alarmVal, 8, 114);
 
-    /* 四路单体电压 */
+    /* 五路单体电压：240 高屏内排 5 行，行距 21px，避免第 5 串被屏幕底部裁掉 */
     for (i = 0U; i < BMS_CELL_MAX; i++)
     {
-        int16_t y = (int16_t)(132 + (int16_t)i * 26);
+        int16_t y = (int16_t)(130 + (int16_t)i * 21);
 
         s_cellLbl[i] = lv_label_create(s_bmsScr);
         lv_label_set_text(s_cellLbl[i], "C1 0.00V");
@@ -251,8 +269,8 @@ void GUI_CreateBmsScreen(void)
         s_cellBar[i] = lv_bar_create(s_bmsScr);
         lv_bar_set_range(s_cellBar[i], 2500, 4300);
         lv_bar_set_value(s_cellBar[i], 3700, LV_ANIM_OFF);
-        lv_obj_set_size(s_cellBar[i], 208, 12);
-        lv_obj_set_pos(s_cellBar[i], 88, (int16_t)(y + 1));
+        lv_obj_set_size(s_cellBar[i], 208, 10);
+        lv_obj_set_pos(s_cellBar[i], 88, (int16_t)(y + 3));
         lv_obj_set_style_bg_color(s_cellBar[i], COLOR_CARD_BORDER, LV_PART_MAIN);
         lv_obj_set_style_bg_color(s_cellBar[i], COLOR_ACCENT_GREEN, LV_PART_INDICATOR);
         lv_obj_set_style_radius(s_cellBar[i], 6, LV_PART_MAIN);
