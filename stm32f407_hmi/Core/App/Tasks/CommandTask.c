@@ -28,6 +28,8 @@
 #include "WifiNet.h"
 #include "BmsData.h"
 #include "BmsSim.h"
+#include "BmsProto.h"           /*真板模式控制子命令 BMS_CTRL_* 定义*/
+#include "BmsMaster.h"          /*真板模式控制入口：投递给 BMS 主站任务*/
 #include "comm_log.h"
 #include "bsp_SDCard.h"
 #include "bsp_History.h"
@@ -77,6 +79,46 @@ static void Command_HandleBms(const char *arg)
   AlarmSnapshot_t alm;
 
 #if BMS_SOURCE_RS485
+  /*真板模式：控制命令经 BmsMasterTask 以 FUN=04 下发给 BMS（命令低频，入队即返回，
+   *实际结果看任务随后回读 FUN=03 打印的 chg/dsg）；其余注入类命令仍拒绝*/
+  if ((strncmp(arg, "chg ", 4U) == 0U) && (sscanf(arg, "chg %d", &a) == 1))
+  {
+    if ((a == 0) || (a == 1))
+    {
+      uint8_t busy = BmsMaster_PostCtrl((a != 0) ? BMS_CTRL_CHG_ON : BMS_CTRL_CHG_OFF);
+      UART_Printf("[BMS] ctrl chg=%d %s\r\n", a, (busy == 0U) ? "queued" : "queue busy");
+    }
+    else
+    {
+      UART_Printf("[CMD] usage: bms chg <0|1>\r\n");
+    }
+    return;
+  }
+  if ((strncmp(arg, "dsg ", 4U) == 0U) && (sscanf(arg, "dsg %d", &a) == 1))
+  {
+    if ((a == 0) || (a == 1))
+    {
+      uint8_t busy = BmsMaster_PostCtrl((a != 0) ? BMS_CTRL_DSG_ON : BMS_CTRL_DSG_OFF);
+      UART_Printf("[BMS] ctrl dsg=%d %s\r\n", a, (busy == 0U) ? "queued" : "queue busy");
+    }
+    else
+    {
+      UART_Printf("[CMD] usage: bms dsg <0|1>\r\n");
+    }
+    return;
+  }
+  if (strcmp(arg, "clr") == 0)
+  {
+    uint8_t busy = BmsMaster_PostCtrl(BMS_CTRL_CLEAR_ALERT);
+    UART_Printf("[BMS] ctrl clear alert %s\r\n", (busy == 0U) ? "queued" : "queue busy");
+    return;
+  }
+  if (strcmp(arg, "ship") == 0)
+  {
+    uint8_t busy = BmsMaster_PostCtrl(BMS_CTRL_ENTER_SHIP);
+    UART_Printf("[BMS] ctrl ship %s (BMS will power off)\r\n", (busy == 0U) ? "queued" : "queue busy");
+    return;
+  }
   /*真板模式下 freertos.c 不调用 BmsSim_Init，注入进去也没人发布。
    *这里必须明说，否则看起来像"命令坏了"——只有 status 在真板模式下有意义*/
   if (strcmp(arg, "status") != 0)
@@ -177,7 +219,11 @@ static void Command_HandleBms(const char *arg)
     return;
   }
 
+#if BMS_SOURCE_RS485
+  UART_Printf("[CMD] usage: bms status|chg <0|1>|dsg <0|1>|clr|ship\r\n");
+#else
   UART_Printf("[CMD] usage: bms status|cell <1-5> <mv>|cur <ma>|temp <1-2> <c10>|link <0|1>|clear|mos <chg> <dsg>\r\n");
+#endif
 }
 
 /**

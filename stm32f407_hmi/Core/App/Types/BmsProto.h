@@ -15,12 +15,43 @@
 
 #include <stdint.h>
 
-#define BMS_PROTO_REQ_LEN    6U     /* 请求帧固定 6 字节：A8 11 02 01 00 44 */
-#define BMS_PROTO_RESP_LEN   51U    /* 应答固定长度：4 字节头 + 46 字节数据 + 1 字节校验 */
+#define BMS_PROTO_REQ_LEN    6U     /* 请求帧固定 6 字节（FUN=02/03/04 共用：4 字节头 + 1 字节参数/子命令 + 1 字节校验） */
+#define BMS_PROTO_RESP_LEN   51U    /* FUN=02 应答固定长度：4 字节头 + 46 字节数据 + 1 字节校验 */
+#define BMS_PROTO_REGS_RESP_LEN 17U /* FUN=03 应答长度：4 字节头 + 12 字节 BQ 寄存器块 + 1 字节校验 */
 #define BMS_PROTO_BUF_MAX    64U    /* 接收缓冲上限，超过按线路噪声整帧丢弃 */
 
-/* 读全部数据的请求帧（协议常量，由 BmsProto.c 定义；任务直接发它） */
+/* FUN=04 控制子命令（与 BMS 侧 BmsProto.c 的 BMS_CMD_* 一一对应；BMS 收到后无应答） */
+#define BMS_CTRL_DSG_ON       0x01U
+#define BMS_CTRL_DSG_OFF      0x02U
+#define BMS_CTRL_CHG_ON       0x03U
+#define BMS_CTRL_CHG_OFF      0x04U
+#define BMS_CTRL_CLEAR_ALERT  0x05U
+#define BMS_CTRL_ENTER_SHIP   0x06U
+
+/* 读全部数据（FUN=02）与读寄存器块（FUN=03）的请求帧，由 BmsProto.c 定义 */
 extern const uint8_t g_bmsReqFrame[BMS_PROTO_REQ_LEN];
+extern const uint8_t g_bmsRegsReqFrame[BMS_PROTO_REQ_LEN];
+
+/**
+  * 功    能：按协议组装 FUN=04 控制请求帧（A8 11 04 01 cmd checksum）
+  * 参    数：cmd    BMS_CTRL_* 子命令
+  *            frame  输出缓冲，至少 BMS_PROTO_REQ_LEN 字节
+  * 返 回 值：无
+  * 补    充：校验沿用 SLMC607 的 8 位累加取反；BMS 收到执行后不回帧，
+  *            调用方需再读一次 FUN=03 寄存器块确认 MOS 状态
+  */
+void BmsProto_BuildCtrlFrame(uint8_t cmd, uint8_t *frame);
+
+/**
+  * 功    能：处理一帧 FUN=03 寄存器块应答：校验后把 MOS 状态写回 g_bmsData
+  * 参    数：frame    完整帧首地址
+  *            len      帧长度（字节）
+  *            verbose  1=打印关键寄存器；0=静默
+  * 返 回 值：1=校验通过并已更新；0=长度/帧头/校验不通过
+  * 补    充：12 字节块为 BQ76920 寄存器 0x00~0x0B，其中 [5]=SYS_CTRL2，
+  *            bit0=CHG_ON、bit1=DSG_ON；只更新 mosChg/mosDsg，不动其他字段
+  */
+uint8_t Bms_OnRegsFrame(const uint8_t *frame, uint16_t len, uint8_t verbose);
 
 /**
   * 功    能：处理一帧 BMS 应答：验长度/帧头/累加和 → 解析 → 写 g_bmsData

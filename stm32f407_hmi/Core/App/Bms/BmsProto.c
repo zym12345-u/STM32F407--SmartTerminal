@@ -40,6 +40,9 @@
 /*读 BMS 数据请求：A8 11 02 01 00 44（地址 A8、功能码 02=读全部、参数 01/00、校验 44）*/
 const uint8_t g_bmsReqFrame[BMS_PROTO_REQ_LEN] = {0xA8U, 0x11U, 0x02U, 0x01U, 0x00U, 0x44U};
 
+/*读 BQ 寄存器块请求：A8 11 03 01 00 43（功能码 03，校验 = -(A8+11+03+01+00) & 0xFF）*/
+const uint8_t g_bmsRegsReqFrame[BMS_PROTO_REQ_LEN] = {0xA8U, 0x11U, 0x03U, 0x01U, 0x00U, 0x43U};
+
 /* 真板温度滤波状态：零初始化 primed=0，首个有效帧自动装载（不经过假阶跃） */
 static MedianIir_t s_tempFilter;
 
@@ -142,6 +145,86 @@ static void BmsProto_Publish(const uint16_t *cells, uint16_t packMv, int16_t cur
     g_bmsData.state        = st;
     g_bmsData.updateSeq++;      /* 供报警管理判断"数据还在更新" */
     taskEXIT_CRITICAL();
+}
+
+/**
+  * 功    能：按 SLMC607 协议组装 FUN=04 控制请求帧
+  * 参    数：cmd    控制子命令（BMS_CTRL_*）
+  *            frame  输出缓冲，至少 BMS_PROTO_REQ_LEN 字节
+  * 返 回 值：无
+  * 补    充：布局与读请求一致：SOF A8 | ID 11 | FUN 04 | LEN 01 | DATA cmd | 校验(累加取反)
+  */
+void BmsProto_BuildCtrlFrame(uint8_t cmd, uint8_t *frame)
+{
+    uint8_t sum;
+
+    if (frame == NULL)
+    {
+        return;
+    }
+    frame[0] = 0xA8U;
+    frame[1] = 0x11U;
+    frame[2] = 0x04U;
+    frame[3] = 0x01U;
+    frame[4] = cmd;
+    sum = (uint8_t)(frame[0] + frame[1] + frame[2] + frame[3] + frame[4]);
+    frame[5] = (uint8_t)(0U - sum);
+}
+
+/**
+  * 功    能：处理一帧 FUN=03 寄存器块应答：校验后把 MOS 状态写回 g_bmsData
+  * 参    数：frame  完整帧首地址；len  帧长度；verbose  1=打印寄存器摘要
+  * 返 回 值：1=已更新；0=长度/帧头/长度字节/校验不通过
+  * 补    充：12 字节块对应 BQ76920 寄存器 0x00~0x0B：
+  *           [0]=SYS_STAT、[1..3]=CELLBAL1~3、[4]=SYS_CTRL1、[5]=SYS_CTRL2；
+  *           SYS_CTRL2 的 bit0=CHG_ON、bit1=DSG_ON，用来确认 FUN=04 控制是否生效
+  */
+uint8_t Bms_OnRegsFrame(const uint8_t *frame, uint16_t len, uint8_t verbose)
+{
+    const uint8_t *r;
+    uint8_t ctrl2;
+
+    if ((frame == NULL) || (len < BMS_PROTO_REGS_RESP_LEN))
+    {
+        if (verbose != 0U)
+        {
+            UART_Printf("[BMS] regs short len=%u\r\n", (unsigned)len);
+        }
+        return 0U;
+    }
+    if ((frame[0] != 0xA8U) || (frame[1] != 0x11U) || (frame[2] != 0x03U) || (frame[3] != 0x0CU))
+    {
+        if (verbose != 0U)
+        {
+            UART_Printf("[BMS] regs invalid hdr=%02X %02X fun=%02X len=%u\r\n",
+                        frame[0], frame[1], frame[2], (unsigned)frame[3]);
+        }
+        return 0U;
+    }
+    if (BmsProto_ChecksumOk(frame, len) == 0U)
+    {
+        if (verbose != 0U)
+        {
+            UART_Printf("[BMS] regs checksum fail\r\n");
+        }
+        return 0U;
+    }
+
+    r = &frame[4];
+    ctrl2 = r[5];
+    taskENTER_CRITICAL();
+    g_bmsData.mosChg = ((ctrl2 & 0x01U) != 0U) ? 1U : 0U;
+    g_bmsData.mosDsg = ((ctrl2 & 0x02U) != 0U) ? 1U : 0U;
+    taskEXIT_CRITICAL();
+
+    if (verbose != 0U)
+    {
+        UART_Printf("[BMS] regs stat=0x%02X ctrl2=0x%02X chg=%u dsg=%u bal=%02X%02X%02X\r\n",
+                    (unsigned)r[0], (unsigned)ctrl2,
+                    (unsigned)g_bmsData.mosChg, (unsigned)g_bmsData.mosDsg,
+                    (unsigned)r[1], (unsigned)r[2], (unsigned)r[3]);
+    }
+    return 1U;
 }
 
 /**
